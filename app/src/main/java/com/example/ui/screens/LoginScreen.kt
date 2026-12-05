@@ -189,11 +189,12 @@ fun LoginScreen(viewModel: SpamMonevViewModel) {
                             singleLine = true
                         )
 
+                        val isLockedOut = uiState.lockoutRemainingSec > 0
                         val serverError = uiState.loginErrorMessage
-                        if (!serverError.isNullOrBlank()) {
+                        if (!serverError.isNullOrBlank() || isLockedOut) {
                             Spacer(modifier = Modifier.height(10.dp))
                             Text(
-                                text = serverError,
+                                text = if (isLockedOut) "Terlalu banyak percobaan gagal. Coba lagi dalam ${uiState.lockoutRemainingSec} detik." else serverError.orEmpty(),
                                 color = MaterialTheme.colorScheme.error,
                                 style = MaterialTheme.typography.bodySmall
                             )
@@ -203,7 +204,7 @@ fun LoginScreen(viewModel: SpamMonevViewModel) {
 
                         Button(
                             onClick = { viewModel.login(staffId, pin) },
-                            enabled = !uiState.isLoggingIn,
+                            enabled = !uiState.isLoggingIn && !isLockedOut,
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -218,6 +219,11 @@ fun LoginScreen(viewModel: SpamMonevViewModel) {
                                 )
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Text("Memverifikasi PIN...")
+                            } else if (isLockedOut) {
+                                Text(
+                                    text = "Terkunci (${uiState.lockoutRemainingSec} dtk)",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                                )
                             } else {
                                 Text(
                                     text = stringResource(R.string.login_button),

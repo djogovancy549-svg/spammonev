@@ -5,6 +5,11 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.*
+import com.example.security.CryptoKeystoreManager
+import com.example.security.CyberSecurityGuard
+import com.example.security.DeviceIntegrityChecker
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
@@ -22,6 +27,14 @@ data class SpamMonevUiState(
     val themeMode: ThemeMode = ThemeMode.DARK,
     val selectedPeriode: String = "2026-12",
     val connectionSettings: ConnectionSettings = ConnectionSettings(),
+    val securitySettings: SecuritySettings = SecuritySettings(),
+    val securityAuditReport: SecurityAuditReport = SecurityAuditReport(),
+    val securityLogs: List<SecurityAuditLogEntry> = emptyList(),
+    val isAppLocked: Boolean = false,
+    val lockErrorMessage: String? = null,
+    val failedAttempts: Int = 0,
+    val lockoutRemainingSec: Int = 0,
+    val savedStaffId: String = "",
     val isSyncing: Boolean = false,
     val isLoggingIn: Boolean = false,
     val hasLoadedOnce: Boolean = false,
@@ -51,6 +64,10 @@ class SpamMonevViewModel(application: Application) : AndroidViewModel(applicatio
 
     private val _uiState = MutableStateFlow(SpamMonevUiState())
     val uiState: StateFlow<SpamMonevUiState> = _uiState.asStateFlow()
+
+    private var savedPinHashMemory: String = ""
+    private var backgroundTimestampMs: Long = 0L
+    private var lockoutTimerJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -83,16 +100,81 @@ class SpamMonevViewModel(application: Application) : AndroidViewModel(applicatio
 
                 if (loggedIn && !wasLoggedIn) {
                     syncAllData(silent = true)
+                    runSecurityAudit(silent = true)
                 }
+            }
+        }
+
+        viewModelScope.launch {
+            prefs.securitySettings.collect { sec ->
+                _uiState.update { it.copy(securitySettings = sec) }
+                runSecurityAudit(silent = true)
+            }
+        }
+
+        viewModelScope.launch {
+            prefs.savedPinHash.collect { hash ->
+                savedPinHashMemory = hash
+            }
+        }
+
+        viewModelScope.launch {
+            prefs.savedStaffId.collect { id ->
+                _uiState.update { it.copy(savedStaffId = id) }
+            }
+        }
+
+        viewModelScope.launch {
+            prefs.bruteForceState.collect { (attempts, untilMs) ->
+                _uiState.update { it.copy(failedAttempts = attempts) }
+                updateLockoutTicker(untilMs)
+            }
+        }
+
+        viewModelScope.launch {
+            prefs.securityLogs.collect { logs ->
+                _uiState.update { it.copy(securityLogs = logs) }
+            }
+        }
+    }
+
+    private fun updateLockoutTicker(lockoutUntilMs: Long) {
+        lockoutTimerJob?.cancel()
+        val now = System.currentTimeMillis()
+        if (lockoutUntilMs <= now) {
+            _uiState.update { it.copy(lockoutRemainingSec = 0) }
+            return
+        }
+        lockoutTimerJob = viewModelScope.launch {
+            while (true) {
+                val remMs = lockoutUntilMs - System.currentTimeMillis()
+                if (remMs <= 0L) {
+                    _uiState.update { it.copy(lockoutRemainingSec = 0) }
+                    prefs.saveBruteForceState(0, 0L)
+                    break
+                }
+                _uiState.update { it.copy(lockoutRemainingSec = ((remMs + 999L) / 1000L).toInt()) }
+                delay(1000L)
             }
         }
     }
 
     fun login(username: String, password: String) {
-        val cleanId = username.trim()
+        val cleanId = CyberSecurityGuard.sanitizePlainText(username, 40)
         val cleanPin = password.trim()
+        val lockoutRem = _uiState.value.lockoutRemainingSec
+        if (lockoutRem > 0) {
+            _uiState.update {
+                it.copy(loginErrorMessage = "Terlalu banyak percobaan gagal. Tunggu $lockoutRem detik.")
+            }
+            return
+        }
         if (cleanId.isBlank() || cleanPin.isBlank()) {
             _uiState.update { it.copy(loginErrorMessage = "ID Pegawai dan PIN wajib diisi.") }
+            return
+        }
+        if (!CyberSecurityGuard.isValidStaffId(cleanId)) {
+            _uiState.update { it.copy(loginErrorMessage = "Format ID Pegawai mengandung karakter tidak diizinkan.") }
             return
         }
         viewModelScope.launch {
@@ -120,28 +202,43 @@ class SpamMonevViewModel(application: Application) : AndroidViewModel(applicatio
                         )
                     )
                 }
+                prefs.saveBruteForceState(0, 0L)
                 prefs.setLoggedIn(
                     loggedIn = true,
                     pimpinanName = displayName,
                     token = adminToken,
-                    mobileToken = mobileToken
+                    mobileToken = mobileToken,
+                    staffId = cleanId,
+                    rawPinForHash = cleanPin
                 )
+                prefs.appendSecurityLog("Login pimpinan berhasil ($cleanId) • Token terenkripsi AES-256", "INFO")
                 _uiState.update {
                     it.copy(
                         isLoggingIn = false,
                         loginErrorMessage = null,
-                        isSessionExpired = false
+                        isSessionExpired = false,
+                        isAppLocked = false
                     )
                 }
                 syncAllData(silent = true)
+                runSecurityAudit(silent = true)
             } else {
-                val errMsg = mobileRes.exceptionOrNull()?.message
+                val nextAttempts = _uiState.value.failedAttempts + 1
+                val lockoutUntil = if (nextAttempts >= 5) System.currentTimeMillis() + 30_000L else 0L
+                prefs.saveBruteForceState(nextAttempts, lockoutUntil)
+                val baseErr = mobileRes.exceptionOrNull()?.message
                     ?: adminRes.exceptionOrNull()?.message
                     ?: "Login gagal. Periksa kembali ID Pegawai dan PIN Anda."
+                val finalErr = if (lockoutUntil > 0L) {
+                    prefs.appendSecurityLog("Blokir brute-force aktif (5x login gagal)", "WARNING")
+                    "Terlalu banyak percobaan gagal. Akses dikunci 30 detik."
+                } else {
+                    "$baseErr (Percobaan $nextAttempts/5)"
+                }
                 _uiState.update {
                     it.copy(
                         isLoggingIn = false,
-                        loginErrorMessage = errMsg
+                        loginErrorMessage = finalErr
                     )
                 }
             }
@@ -152,14 +249,148 @@ class SpamMonevViewModel(application: Application) : AndroidViewModel(applicatio
         _uiState.update { it.copy(loginErrorMessage = null) }
     }
 
+    fun clearLockError() {
+        _uiState.update { it.copy(lockErrorMessage = null) }
+    }
+
+    fun lockAppNow(reason: String = "Layar dikunci manual oleh Pimpinan") {
+        if (!_uiState.value.isLoggedIn) return
+        _uiState.update {
+            it.copy(isAppLocked = true, lockErrorMessage = null)
+        }
+        viewModelScope.launch {
+            prefs.appendSecurityLog(reason, "INFO")
+        }
+    }
+
+    fun onAppMovedToBackground() {
+        backgroundTimestampMs = System.currentTimeMillis()
+    }
+
+    fun onAppReturnedToForeground() {
+        val state = _uiState.value
+        if (!state.isLoggedIn || !state.securitySettings.appLockEnabled) return
+        if (backgroundTimestampMs == 0L) return
+        val elapsedMs = System.currentTimeMillis() - backgroundTimestampMs
+        backgroundTimestampMs = 0L
+        val thresholdMs = state.securitySettings.autoLockMinutes * 60_000L
+        if (state.securitySettings.autoLockMinutes == 0 || elapsedMs >= thresholdMs) {
+            lockAppNow("Kunci otomatis setelah aplikasi di latar belakang")
+        }
+    }
+
+    fun unlockWithBiometricSuccess() {
+        _uiState.update {
+            it.copy(isAppLocked = false, lockErrorMessage = null)
+        }
+        viewModelScope.launch {
+            prefs.saveBruteForceState(0, 0L)
+            prefs.appendSecurityLog("Aplikasi dibuka via Biometrik / Kredensial Perangkat", "INFO")
+        }
+    }
+
+    fun unlockWithPin(enteredPin: String) {
+        val cleanPin = enteredPin.trim()
+        val lockoutRem = _uiState.value.lockoutRemainingSec
+        if (lockoutRem > 0) {
+            _uiState.update { it.copy(lockErrorMessage = "Terkunci sementara. Tunggu $lockoutRem detik.") }
+            return
+        }
+        if (cleanPin.isBlank()) {
+            _uiState.update { it.copy(lockErrorMessage = "Masukkan PIN untuk membuka kunci.") }
+            return
+        }
+        viewModelScope.launch {
+            val hashMatches = savedPinHashMemory.isNotBlank() &&
+                CryptoKeystoreManager.verifyPinHash(cleanPin, savedPinHashMemory)
+
+            val unlocked = if (hashMatches) {
+                true
+            } else if (savedPinHashMemory.isBlank() && _uiState.value.savedStaffId.isNotBlank()) {
+                val res = repo.loginWithPin(AppEndpoints.SPAM_MOBILE_URL, _uiState.value.savedStaffId, cleanPin)
+                if (res.isSuccess) {
+                    prefs.setLoggedIn(
+                        loggedIn = true,
+                        mobileToken = res.getOrThrow().token,
+                        rawPinForHash = cleanPin
+                    )
+                    true
+                } else false
+            } else {
+                false
+            }
+
+            if (unlocked) {
+                prefs.saveBruteForceState(0, 0L)
+                prefs.appendSecurityLog("Kunci layar dibuka dengan verifikasi PIN", "INFO")
+                _uiState.update { it.copy(isAppLocked = false, lockErrorMessage = null) }
+            } else {
+                val nextAttempts = _uiState.value.failedAttempts + 1
+                val lockoutUntil = if (nextAttempts >= 5) System.currentTimeMillis() + 30_000L else 0L
+                prefs.saveBruteForceState(nextAttempts, lockoutUntil)
+                val msg = if (lockoutUntil > 0L) {
+                    prefs.appendSecurityLog("5x salah buka kunci layar — cooldown 30 detik aktif", "WARNING")
+                    "5x salah PIN. Akses ditahan 30 detik."
+                } else {
+                    "PIN tidak sesuai (Percobaan $nextAttempts/5)"
+                }
+                _uiState.update { it.copy(lockErrorMessage = msg) }
+            }
+        }
+    }
+
+    fun updateSecuritySettings(settings: SecuritySettings) {
+        viewModelScope.launch {
+            prefs.saveSecuritySettings(settings)
+            prefs.appendSecurityLog(
+                "Kebijakan keamanan diperbarui (Anti-Screenshot: ${if (settings.screenCaptureBlocked) "ON" else "OFF"}, Kunci: ${if (settings.appLockEnabled) "ON" else "OFF"})",
+                "INFO"
+            )
+            _uiState.update {
+                it.copy(
+                    securitySettings = settings,
+                    syncStatusMessage = "Pengaturan keamanan siber disimpan"
+                )
+            }
+            runSecurityAudit(silent = true)
+        }
+    }
+
+    fun runSecurityAudit(silent: Boolean = false) {
+        viewModelScope.launch {
+            val state = _uiState.value
+            val hasToken = state.connectionSettings.authToken.isNotBlank() ||
+                state.connectionSettings.mobileAuthToken.isNotBlank()
+            val report = withContext(Dispatchers.Default) {
+                DeviceIntegrityChecker.runAudit(
+                    context = getApplication<Application>().applicationContext,
+                    securitySettings = state.securitySettings,
+                    hasEncryptedToken = hasToken
+                )
+            }
+            if (!silent) {
+                prefs.appendSecurityLog("Audit integritas selesai • Skor ${report.scorePercent}%", "INFO")
+            }
+            _uiState.update {
+                it.copy(
+                    securityAuditReport = report,
+                    syncStatusMessage = if (silent) it.syncStatusMessage else "Pemindaian keamanan selesai: Skor ${report.scorePercent}%"
+                )
+            }
+        }
+    }
+
     fun logout() {
         viewModelScope.launch {
-            prefs.setLoggedIn(false, token = "", mobileToken = "")
+            prefs.appendSecurityLog("Sesi pimpinan ditutup (Logout & hapus token lokal)", "INFO")
+            prefs.setLoggedIn(false, token = "", mobileToken = "", staffId = "", rawPinForHash = null)
             _uiState.update {
                 it.copy(
                     isSessionExpired = false,
+                    isAppLocked = false,
                     syncWarningMessage = null,
-                    loginErrorMessage = null
+                    loginErrorMessage = null,
+                    lockErrorMessage = null
                 )
             }
         }
@@ -248,6 +479,9 @@ class SpamMonevViewModel(application: Application) : AndroidViewModel(applicatio
         runCatching {
             val context = getApplication<Application>().applicationContext
             val outFile = File(context.filesDir, "pimpinan_avatar_${System.currentTimeMillis()}.jpg")
+            if (!CyberSecurityGuard.isFileInsideDirectory(outFile, context.filesDir)) {
+                return@runCatching null
+            }
             context.filesDir.listFiles { f -> f.name.startsWith("pimpinan_avatar_") }?.forEach { it.delete() }
             context.contentResolver.openInputStream(uri)?.use { input ->
                 outFile.outputStream().use { output ->

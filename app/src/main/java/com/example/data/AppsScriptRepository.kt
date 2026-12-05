@@ -1,24 +1,17 @@
 package com.example.data
 
+import com.example.security.CyberSecurityGuard
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.concurrent.TimeUnit
 
 class AppsScriptRepository {
 
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
-        .writeTimeout(20, TimeUnit.SECONDS)
-        .followRedirects(true)
-        .followSslRedirects(true)
-        .build()
+    private val client = CyberSecurityGuard.buildHardenedOkHttpClient()
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
@@ -667,11 +660,13 @@ class AppsScriptRepository {
             val cleanUrl = adminUrl.trim()
             require(cleanUrl.startsWith("https://")) { "URL Admin belum diatur" }
 
+            val safeTaskId = CyberSecurityGuard.sanitizePlainText(taskId, 60)
+            val safeNote = CyberSecurityGuard.sanitizeSheetText(note, 500)
             val payload = JSONObject().apply {
                 put("action", "verifyTask")
                 put("token", token)
-                put("taskId", taskId)
-                put("note", note)
+                put("taskId", safeTaskId)
+                put("note", safeNote)
             }
 
             val request = Request.Builder()
@@ -705,13 +700,19 @@ class AppsScriptRepository {
             val cleanUrl = adminUrl.trim()
             require(cleanUrl.startsWith("https://")) { "URL Admin Apps Script belum diatur" }
 
+            val safeJudul = CyberSecurityGuard.sanitizeSheetText(tugas.judul, 200)
+            val safeDesk = CyberSecurityGuard.sanitizeSheetText(tugas.deskripsi, 1000)
+            val safeLokasi = CyberSecurityGuard.sanitizeSheetText(tugas.lokasi, 200)
+            val safeTenggat = CyberSecurityGuard.sanitizePlainText(tugas.tenggat, 40)
+            val safeAuthor = CyberSecurityGuard.sanitizeSheetText(tugas.dibuatOleh, 120)
+
             // Support format GS Mobile (createTask) & Admin (tambahTugas) simultaneously
             val taskPayload = JSONObject().apply {
                 put("staffId", tugas.idPegawai)
-                put("title", tugas.judul)
-                put("description", tugas.deskripsi)
-                put("dueAt", tugas.tenggat)
-                put("location", tugas.lokasi)
+                put("title", safeJudul)
+                put("description", safeDesk)
+                put("dueAt", safeTenggat)
+                put("location", safeLokasi)
             }
 
             val payload = JSONObject().apply {
@@ -720,14 +721,14 @@ class AppsScriptRepository {
                 put("task", taskPayload)
                 put("id", tugas.id)
                 put("idPegawai", tugas.idPegawai)
-                put("namaPegawai", tugas.namaPegawai)
-                put("judul", tugas.judul)
-                put("deskripsi", tugas.deskripsi)
-                put("lokasi", tugas.lokasi)
-                put("tenggat", tugas.tenggat)
+                put("namaPegawai", CyberSecurityGuard.sanitizeSheetText(tugas.namaPegawai, 120))
+                put("judul", safeJudul)
+                put("deskripsi", safeDesk)
+                put("lokasi", safeLokasi)
+                put("tenggat", safeTenggat)
                 put("status", tugas.status)
                 put("prioritas", tugas.prioritas)
-                put("dibuatOleh", tugas.dibuatOleh)
+                put("dibuatOleh", safeAuthor)
                 put("args", JSONArray().put(taskPayload))
             }
 
@@ -776,12 +777,16 @@ class AppsScriptRepository {
             val cleanUrl = adminUrl.trim()
             require(cleanUrl.startsWith("https://")) { "URL Admin belum diatur" }
 
+            val safeNama = CyberSecurityGuard.sanitizeSheetText(sp.namaPegawai, 120)
+            val safeAlasan = CyberSecurityGuard.sanitizeSheetText(sp.alasan, 1000)
+            val safeUnit = CyberSecurityGuard.sanitizeSheetText(sp.unit, 120)
+
             val spMap = mapOf(
                 "id" to sp.id,
                 "idPegawai" to sp.idPegawai,
-                "namaPegawai" to sp.namaPegawai,
+                "namaPegawai" to safeNama,
                 "jenisSP" to sp.jenisSP,
-                "alasan" to sp.alasan,
+                "alasan" to safeAlasan,
                 "periode" to sp.periode,
                 "tundaGaji" to sp.tundaGaji,
                 "tanggalTerbit" to sp.tanggalTerbit
@@ -793,10 +798,10 @@ class AppsScriptRepository {
                 put("id", sp.id)
                 put("idPegawai", sp.idPegawai)
                 put("staffId", sp.idPegawai)
-                put("namaPegawai", sp.namaPegawai)
-                put("unit", sp.unit)
+                put("namaPegawai", safeNama)
+                put("unit", safeUnit)
                 put("jenisSP", sp.jenisSP)
-                put("alasan", sp.alasan)
+                put("alasan", safeAlasan)
                 put("periode", sp.periode)
                 put("tundaGaji", sp.tundaGaji)
                 put("tanggalTerbit", sp.tanggalTerbit)

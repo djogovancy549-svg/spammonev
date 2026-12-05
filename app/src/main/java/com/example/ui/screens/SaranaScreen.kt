@@ -23,6 +23,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.data.SaranaItem
+import com.example.security.CyberSecurityGuard
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.StatusPill
 import com.example.ui.components.keparahanColors
@@ -108,9 +109,10 @@ fun SaranaScreen(
                         .testTag("sarana_card_${item.idLaporan}")
                 ) {
                     Column {
-                        if (item.fotoUrl.isNotBlank()) {
+                        val trustedFotoUrl = CyberSecurityGuard.safeRemoteImageUrl(item.fotoUrl)
+                        if (trustedFotoUrl != null) {
                             AsyncImage(
-                                model = item.fotoUrl,
+                                model = trustedFotoUrl,
                                 contentDescription = "Foto kondisi ${item.titikKerusakan}",
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier
@@ -193,11 +195,11 @@ fun SaranaScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                if (item.latitude.isNotBlank() && item.longitude.isNotBlank()) {
+                                val safeGeo = CyberSecurityGuard.safeGeoUri(item.latitude, item.longitude, item.titikKerusakan)
+                                if (safeGeo != null) {
                                     OutlinedButton(
                                         onClick = {
-                                            val uri = Uri.parse("geo:${item.latitude},${item.longitude}?q=${item.latitude},${item.longitude}(${Uri.encode(item.titikKerusakan)})")
-                                            val intent = Intent(Intent.ACTION_VIEW, uri)
+                                            val intent = Intent(Intent.ACTION_VIEW, safeGeo)
                                             runCatching { context.startActivity(intent) }
                                         },
                                         shape = RoundedCornerShape(10.dp)

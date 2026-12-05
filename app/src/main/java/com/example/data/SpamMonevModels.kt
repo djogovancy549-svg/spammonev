@@ -297,6 +297,37 @@ data class LoginResponse(
     val peran: String = "Pimpinan"
 )
 
+data class SecuritySettings(
+    val screenCaptureBlocked: Boolean = false,
+    val appLockEnabled: Boolean = true,
+    val biometricEnabled: Boolean = true,
+    val autoLockMinutes: Int = 5
+)
+
+enum class SecurityCheckStatus {
+    AMAN, PERINGATAN, BAHAYA
+}
+
+data class SecurityCheckItem(
+    val id: String,
+    val title: String,
+    val detail: String,
+    val status: SecurityCheckStatus
+)
+
+data class SecurityAuditReport(
+    val scorePercent: Int = 100,
+    val summaryLabel: String = "Pertahanan Optimal",
+    val lastScannedAt: String = "-",
+    val checks: List<SecurityCheckItem> = emptyList()
+)
+
+data class SecurityAuditLogEntry(
+    val timestamp: String,
+    val event: String,
+    val severity: String = "INFO"
+)
+
 fun emptyAnalisisBulanan(periode: String = "2026-12"): AnalisisBulananData = AnalisisBulananData(
     periode = periode,
     hariKerja = 0,

@@ -26,8 +26,15 @@ import androidx.compose.ui.unit.dp
 import com.example.data.BannerSettings
 import com.example.data.KinerjaConfig
 import com.example.data.PimpinanProfile
+import com.example.data.SecurityCheckStatus
+import com.example.data.SecuritySettings
 import com.example.data.ThemeMode
 import com.example.ui.components.ProfileAvatar
+import com.example.ui.components.StatusPill
+import com.example.ui.components.semanticErrorColors
+import com.example.ui.components.semanticInfoColors
+import com.example.ui.components.semanticSuccessColors
+import com.example.ui.components.semanticWarningColors
 import com.example.ui.theme.*
 import com.example.viewmodel.SpamMonevUiState
 
@@ -40,6 +47,9 @@ fun ProfileSettingsScreen(
     onSaveBannerSettings: (BannerSettings) -> Unit,
     onResetBanners: () -> Unit,
     onSaveKinerjaConfig: (KinerjaConfig) -> Unit,
+    onSaveSecuritySettings: (SecuritySettings) -> Unit = {},
+    onRunSecurityAudit: () -> Unit = {},
+    onLockAppNow: () -> Unit = {},
     onLogout: () -> Unit
 ) {
     val isDark = LocalIsDarkTheme.current
@@ -626,6 +636,235 @@ fun ProfileSettingsScreen(
                         modifier = Modifier.align(Alignment.End)
                     ) {
                         Text("Simpan Parameter")
+                    }
+                }
+            }
+        }
+
+        // Section 5: Pusat Keamanan Siber & Integritas
+        item {
+            val sec = uiState.securitySettings
+            val audit = uiState.securityAuditReport
+            val (succBg, succFg) = semanticSuccessColors()
+            val (warnBg, warnFg) = semanticWarningColors()
+            val (errBg, errFg) = semanticErrorColors()
+            val (infoBg, infoFg) = semanticInfoColors()
+
+            Card(
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = cardBg),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("cyber_security_center_card")
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = SquircleEmerald.copy(alpha = 0.18f),
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Default.Security,
+                                        contentDescription = null,
+                                        tint = SquircleEmerald,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                            }
+                            Column {
+                                Text(
+                                    text = "Pusat Keamanan Siber",
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                                )
+                                Text(
+                                    text = "${audit.summaryLabel} • Pemindaian ${audit.lastScannedAt}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        StatusPill(
+                            text = "${audit.scorePercent}%",
+                            containerColor = if (audit.scorePercent >= 85) succBg else warnBg,
+                            contentColor = if (audit.scorePercent >= 85) succFg else warnFg
+                        )
+                    }
+
+                    LinearProgressIndicator(
+                        progress = { (audit.scorePercent / 100f).coerceIn(0f, 1f) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(8.dp)
+                            .clip(RoundedCornerShape(6.dp)),
+                        color = if (audit.scorePercent >= 85) SquircleEmerald else SquircleAmber,
+                        trackColor = MaterialTheme.colorScheme.outlineVariant
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilledTonalButton(
+                            onClick = onRunSecurityAudit,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("btn_scan_security")
+                        ) {
+                            Icon(Icons.Default.VerifiedUser, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Pindai Integritas")
+                        }
+                        OutlinedButton(
+                            onClick = onLockAppNow,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("btn_lock_app_now")
+                        ) {
+                            Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Kunci Layar")
+                        }
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Anti-Screenshot & Rekam Layar", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                            Text("Blokir tangkapan layar di HP fisik (layar mirroring/siaran akan gelap jika aktif)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(
+                            checked = sec.screenCaptureBlocked,
+                            onCheckedChange = {
+                                onSaveSecuritySettings(sec.copy(screenCaptureBlocked = it))
+                            },
+                            modifier = Modifier.testTag("switch_flag_secure")
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Kunci Aplikasi Otomatis", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                            Text("Minta PIN / Biometrik saat kembali dari background", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(
+                            checked = sec.appLockEnabled,
+                            onCheckedChange = {
+                                onSaveSecuritySettings(sec.copy(appLockEnabled = it))
+                            },
+                            modifier = Modifier.testTag("switch_app_lock")
+                        )
+                    }
+
+                    if (sec.appLockEnabled) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Buka Kunci Biometrik", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                Text("Sidik jari / Face Unlock / Kredensial Perangkat", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Switch(
+                                checked = sec.biometricEnabled,
+                                onCheckedChange = {
+                                    onSaveSecuritySettings(sec.copy(biometricEnabled = it))
+                                },
+                                modifier = Modifier.testTag("switch_biometric_lock")
+                            )
+                        }
+
+                        Text("Waktu Kunci Otomatis:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(0 to "Langsung", 1 to "1 Mnt", 5 to "5 Mnt", 15 to "15 Mnt").forEach { (min, lbl) ->
+                                FilterChip(
+                                    selected = sec.autoLockMinutes == min,
+                                    onClick = { onSaveSecuritySettings(sec.copy(autoLockMinutes = min)) },
+                                    label = { Text(lbl) }
+                                )
+                            }
+                        }
+                    }
+
+                    if (audit.checks.isNotEmpty()) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        Text(
+                            text = "Status Lapisan Pertahanan (${audit.checks.size} Proteksi)",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                        )
+                        audit.checks.forEach { chk ->
+                            val (pillBg, pillFg) = when (chk.status) {
+                                SecurityCheckStatus.AMAN -> succBg to succFg
+                                SecurityCheckStatus.PERINGATAN -> warnBg to warnFg
+                                SecurityCheckStatus.BAHAYA -> errBg to errFg
+                            }
+                            val statusText = when (chk.status) {
+                                SecurityCheckStatus.AMAN -> "AMAN"
+                                SecurityCheckStatus.PERINGATAN -> "PERINGATAN"
+                                SecurityCheckStatus.BAHAYA -> "BAHAYA"
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                    Text(chk.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                    Text(chk.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                StatusPill(text = statusText, containerColor = pillBg, contentColor = pillFg)
+                            }
+                        }
+                    }
+
+                    if (uiState.securityLogs.isNotEmpty()) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        Text(
+                            text = "Log Aktivitas Keamanan Terbaru",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                        )
+                        uiState.securityLogs.take(5).forEach { log ->
+                            val (logBg, logFg) = if (log.severity == "WARNING") warnBg to warnFg else infoBg to infoFg
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "${log.timestamp} • ${log.event}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f).padding(end = 8.dp)
+                                )
+                                StatusPill(text = log.severity, containerColor = logBg, contentColor = logFg)
+                            }
+                        }
                     }
                 }
             }

@@ -33,6 +33,11 @@ import com.example.ui.theme.*
 import com.example.viewmodel.SpamMonevViewModel
 import kotlinx.coroutines.launch
 
+import android.view.WindowManager
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -40,16 +45,43 @@ class MainActivity : ComponentActivity() {
         setContent {
             val viewModel: SpamMonevViewModel = viewModel()
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+            val lifecycleOwner = LocalLifecycleOwner.current
+
+            // Ensure window is always clear of FLAG_SECURE for web emulator visibility
+            LaunchedEffect(Unit) {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            }
+
+            // Auto-lock session when app moves to background
+            DisposableEffect(lifecycleOwner) {
+                val observer = LifecycleEventObserver { _, event ->
+                    when (event) {
+                        Lifecycle.Event.ON_STOP -> viewModel.onAppMovedToBackground()
+                        Lifecycle.Event.ON_START -> viewModel.onAppReturnedToForeground()
+                        else -> Unit
+                    }
+                }
+                lifecycleOwner.lifecycle.addObserver(observer)
+                onDispose {
+                    lifecycleOwner.lifecycle.removeObserver(observer)
+                }
+            }
 
             SpamMonevTheme(themeMode = uiState.themeMode) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    if (!uiState.isLoggedIn) {
-                        LoginScreen(viewModel = viewModel)
-                    } else {
-                        MainScreen(viewModel = viewModel)
+                    when {
+                        !uiState.isLoggedIn -> LoginScreen(viewModel = viewModel)
+                        uiState.isAppLocked -> AppLockScreen(
+                            uiState = uiState,
+                            onUnlockPin = { viewModel.unlockWithPin(it) },
+                            onUnlockBiometricSuccess = { viewModel.unlockWithBiometricSuccess() },
+                            onClearError = { viewModel.clearLockError() },
+                            onLogout = { viewModel.logout() }
+                        )
+                        else -> MainScreen(viewModel = viewModel)
                     }
                 }
             }
@@ -267,6 +299,18 @@ fun MainScreen(viewModel: SpamMonevViewModel) {
                         )
 
                         DrawerNavRow(
+                            title = "Kunci Layar Sekarang",
+                            subtitle = "Skor Keamanan ${uiState.securityAuditReport.scorePercent}% • Terproteksi",
+                            icon = Icons.Default.Lock,
+                            iconBgColor = SquircleAmber,
+                            isSelected = false,
+                            onClick = {
+                                scope.launch { drawerState.close() }
+                                viewModel.lockAppNow()
+                            }
+                        )
+
+                        DrawerNavRow(
                             title = "Keluar Akun",
                             subtitle = "Keluar dari Dashboard Pimpinan",
                             icon = Icons.Default.Logout,
@@ -447,6 +491,9 @@ fun MainScreen(viewModel: SpamMonevViewModel) {
                         onSaveBannerSettings = { viewModel.updateBannerSettings(it) },
                         onResetBanners = { viewModel.resetBannerDefaults() },
                         onSaveKinerjaConfig = { viewModel.updateKinerjaConfig(it) },
+                        onSaveSecuritySettings = { viewModel.updateSecuritySettings(it) },
+                        onRunSecurityAudit = { viewModel.runSecurityAudit(silent = false) },
+                        onLockAppNow = { viewModel.lockAppNow() },
                         onLogout = { viewModel.logout() }
                     )
                 }
