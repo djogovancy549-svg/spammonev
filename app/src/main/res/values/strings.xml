@@ -1,0 +1,15 @@
+<resources>
+    <string name="app_name">SPAM Monev</string>
+    <string name="app_subtitle">BLUD SPAM Kab. Nagekeo</string>
+    <string name="login_title">SPAM Monev Pimpinan</string>
+    <string name="login_button">Masuk Dashboard Pimpinan</string>
+    <string name="nav_beranda">Beranda</string>
+    <string name="nav_kinerja">Kinerja</string>
+    <string name="nav_tugas">Tugas</string>
+    <string name="nav_sarana">Sarana</string>
+    <string name="nav_staf">Staf</string>
+    <string name="action_refresh">Muat Ulang Data</string>
+    <string name="action_settings">Pengaturan Koneksi</string>
+    <string name="action_logout">Keluar</string>
+    <string name="error_empty_credentials">Username dan password/PIN tidak boleh kosong.</string>
+</resources>

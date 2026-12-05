@@ -1,0 +1,6 @@
+{
+  "name": "SPAM Monev Pimpinan",
+  "description": "Aplikasi monitoring kinerja staf, penugasan, surat peringatan, dan infrastruktur SPAM untuk pimpinan.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

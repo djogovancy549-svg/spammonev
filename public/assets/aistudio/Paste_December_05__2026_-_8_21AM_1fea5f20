@@ -1,0 +1,803 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <title>Dashboard Monitoring Sarana & Infrastruktur</title>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.1/font/bootstrap-icons.css" rel="stylesheet">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+
+  <style>
+    :root {
+      --primary: #0f4c81;
+      --accent: #00a8cc;
+      --bg-body: #f4f7fa;
+      --card-bg: #ffffff;
+      --text-main: #1e293b;
+      --text-muted: #64748b;
+      --border-color: #e2e8f0;
+    }
+
+    body {
+      font-family: 'Plus Jakarta Sans', sans-serif;
+      background-color: var(--bg-body);
+      color: var(--text-main);
+      overflow-x: hidden;
+    }
+
+    .hero-slider {
+      position: relative;
+      height: 310px;
+      border-radius: 20px;
+      overflow: hidden;
+      box-shadow: 0 12px 30px rgba(15, 76, 129, 0.15);
+      margin-bottom: 1.75rem;
+    }
+
+    .slide-item {
+      position: absolute;
+      inset: 0;
+      background-size: cover;
+      background-position: center;
+      opacity: 0;
+      transform: scale(1.05);
+      transition: opacity 1.2s ease-in-out, transform 6s ease-out;
+    }
+
+    .slide-item.active {
+      opacity: 1;
+      transform: scale(1);
+    }
+
+    .hero-overlay {
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(95deg, rgba(10, 37, 64, 0.88) 0%, rgba(15, 76, 129, 0.65) 55%, rgba(0, 168, 204, 0.35) 100%);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 2rem 2.5rem;
+      color: #fff;
+      z-index: 2;
+    }
+
+    .slide-indicators {
+      display: flex;
+      gap: 8px;
+    }
+
+    .slide-dot {
+      width: 28px;
+      height: 4px;
+      border-radius: 4px;
+      background: rgba(255, 255, 255, 0.35);
+      cursor: pointer;
+      transition: all 0.3s;
+    }
+
+    .slide-dot.active {
+      width: 48px;
+      background: #38bdf8;
+    }
+
+    .kpi-card {
+      background: var(--card-bg);
+      border: 1px solid var(--border-color);
+      border-radius: 16px;
+      padding: 1.35rem;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.03);
+      transition: transform 0.2s ease, box-shadow 0.2s ease;
+      height: 100%;
+    }
+
+    .kpi-card:hover {
+      transform: translateY(-3px);
+      box-shadow: 0 10px 24px rgba(15, 76, 129, 0.08);
+    }
+
+    .kpi-icon {
+      width: 46px;
+      height: 46px;
+      border-radius: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 1.35rem;
+    }
+
+    .kpi-value {
+      font-size: 1.75rem;
+      font-weight: 800;
+      line-height: 1.2;
+      margin: 0.5rem 0 0.2rem;
+    }
+
+    .panel-card {
+      background: var(--card-bg);
+      border: 1px solid var(--border-color);
+      border-radius: 16px;
+      padding: 1.5rem;
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.03);
+    }
+
+    .chart-wrapper {
+      position: relative;
+      height: 250px;
+      width: 100%;
+    }
+
+    .badge-severity {
+      padding: 0.4em 0.75em;
+      border-radius: 8px;
+      font-weight: 600;
+      font-size: 0.75rem;
+    }
+    .sev-berat, .sev-kritis, .sev-tinggi { background: #fee2e2; color: #b91c1c; }
+    .sev-sedang { background: #fef3c7; color: #b45309; }
+    .sev-ringan { background: #e0f2fe; color: #0369a1; }
+    .sev-normal, .sev-tidak { background: #dcfce7; color: #15803d; }
+
+    .photo-thumb {
+      width: 52px;
+      height: 52px;
+      object-fit: cover;
+      border-radius: 10px;
+      border: 1px solid var(--border-color);
+      cursor: pointer;
+      transition: transform 0.2s;
+    }
+    .photo-thumb:hover {
+      transform: scale(1.12);
+    }
+
+    .table thead th {
+      background-color: #f8fafc;
+      color: var(--text-muted);
+      font-weight: 700;
+      font-size: 0.78rem;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      border-bottom: 2px solid var(--border-color);
+      white-space: nowrap;
+    }
+
+    .table tbody td {
+      vertical-align: middle;
+      font-size: 0.86rem;
+      border-bottom: 1px solid #f1f5f9;
+    }
+
+    #loadingOverlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(255, 255, 255, 0.94);
+      backdrop-filter: blur(4px);
+      z-index: 9999;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .print-header {
+      display: none;
+    }
+
+    @media print {
+      @page {
+        size: A4 landscape;
+        margin: 12mm;
+      }
+
+      body {
+        background: #ffffff !important;
+        color: #000000 !important;
+        font-size: 10pt;
+        -webkit-print-color-adjust: exact !important;
+        print-color-adjust: exact !important;
+      }
+
+      .no-print, .hero-slider, #filterSection, .btn-action-group {
+        display: none !important;
+      }
+
+      .print-header {
+        display: flex !important;
+        justify-content: space-between;
+        align-items: flex-end;
+        border-bottom: 3px solid #0f4c81;
+        padding-bottom: 12px;
+        margin-bottom: 20px;
+      }
+
+      .container-fluid {
+        padding: 0 !important;
+        max-width: 100% !important;
+      }
+
+      .kpi-card, .panel-card {
+        box-shadow: none !important;
+        border: 1px solid #cbd5e1 !important;
+        break-inside: avoid;
+      }
+
+      .chart-wrapper {
+        height: 190px !important;
+      }
+
+      .table {
+        font-size: 8.5pt !important;
+      }
+
+      .table thead th {
+        background-color: #0f4c81 !important;
+        color: #ffffff !important;
+      }
+
+      .photo-thumb {
+        width: 38px;
+        height: 38px;
+      }
+    }
+  </style>
+</head>
+<body>
+
+  <div id="loadingOverlay">
+    <div class="spinner-border text-primary" style="width: 3rem; height: 3rem;" role="status"></div>
+    <p class="mt-3 fw-semibold text-secondary mb-2" id="loadingText">Menyinkronkan data dari Sheet Sarana...</p>
+    <div class="d-flex gap-2 mt-1">
+      <button type="button" class="btn btn-sm btn-primary rounded-pill px-3" onclick="runPingTest()">Tes Koneksi Server</button>
+      <button type="button" class="btn btn-sm btn-outline-secondary rounded-pill px-3" onclick="hideLoading()">Tutup Loading</button>
+    </div>
+    <div id="pingResult" class="small text-muted mt-2 text-center px-3"></div>
+  </div>
+
+  <div class="container-fluid px-3 px-lg-5 py-4">
+
+    <div class="print-header">
+      <div>
+        <span class="badge bg-primary mb-1">LAPORAN MONITORING INFRASTRUKTUR</span>
+        <h2 class="fw-bold mb-0" style="color: #0f4c81;">REKAPITULASI KONDISI & KERUSAKAN SARANA</h2>
+        <p class="text-muted mb-0 small">Sumber Data: Google Sheets (Sarana) | Sistem Pelaporan Lapangan Terpadu</p>
+      </div>
+      <div class="text-end">
+        <div class="fw-bold" id="printDate">Tanggal Cetak: -</div>
+        <div class="small text-muted" id="printFilterSummary">Filter: Semua Data</div>
+      </div>
+    </div>
+
+    <div class="hero-slider no-print" id="heroSlider">
+      <div class="slide-item active" style="background-image: url('https://images.unsplash.com/photo-1581094794329-c8112a89af12?auto=format&fit=crop&w=1600&q=80');"></div>
+      <div class="slide-item" style="background-image: url('https://images.unsplash.com/photo-1504328345606-18bbc8c9d7d1?auto=format&fit=crop&w=1600&q=80');"></div>
+      <div class="slide-item" style="background-image: url('https://images.unsplash.com/photo-1541888946425-d81bb19240f5?auto=format&fit=crop&w=1600&q=80');"></div>
+      <div class="slide-item" style="background-image: url('https://images.unsplash.com/photo-1518709268805-4e9042af9f23?auto=format&fit=crop&w=1600&q=80');"></div>
+      <div class="slide-item" style="background-image: url('https://images.unsplash.com/photo-1584467541268-b040f83be3fd?auto=format&fit=crop&w=1600&q=80');"></div>
+      <div class="slide-item" style="background-image: url('https://images.unsplash.com/photo-1565008447742-97f6f38c985c?auto=format&fit=crop&w=1600&q=80');"></div>
+
+      <div class="hero-overlay">
+        <div class="d-flex justify-content-between align-items-start flex-wrap gap-2">
+          <span class="badge bg-info text-dark fw-bold px-3 py-2 rounded-pill">
+            <i class="bi bi-broadcast me-1"></i> LIVE MONITORING SARANA
+          </span>
+          <div class="d-flex gap-2 btn-action-group">
+            <button type="button" class="btn btn-light btn-sm fw-semibold rounded-pill px-3" onclick="loadData()">
+              <i class="bi bi-arrow-clockwise me-1"></i> Segarkan Data
+            </button>
+            <button type="button" class="btn btn-warning btn-sm fw-bold rounded-pill px-3 shadow-sm" onclick="prepareAndPrint()">
+              <i class="bi bi-printer-fill me-1"></i> Cetak Laporan
+            </button>
+          </div>
+        </div>
+
+        <div>
+          <h1 class="fw-bold mb-1" style="font-size: clamp(1.5rem, 3vw, 2.3rem);">
+            Dashboard Analitik & Inspeksi Sarana
+          </h1>
+          <p class="mb-3 text-white-50" style="max-width: 680px;">
+            Pemantauan kondisi jaringan, tekanan air (bar), tingkat keparahan kerusakan, serta dokumentasi lapangan secara real-time.
+          </p>
+          <div class="d-flex justify-content-between align-items-center">
+            <div class="slide-indicators" id="slideIndicators">
+              <div class="slide-dot active" onclick="goToSlide(0)"></div>
+              <div class="slide-dot" onclick="goToSlide(1)"></div>
+              <div class="slide-dot" onclick="goToSlide(2)"></div>
+              <div class="slide-dot" onclick="goToSlide(3)"></div>
+              <div class="slide-dot" onclick="goToSlide(4)"></div>
+              <div class="slide-dot" onclick="goToSlide(5)"></div>
+            </div>
+            <small class="text-white-50" id="lastUpdatedText">Pembaruan: -</small>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel-card mb-4 no-print" id="filterSection">
+      <div class="row g-3 align-items-end">
+        <div class="col-md-3">
+          <label class="form-label small fw-bold text-muted">Pencarian Cepat</label>
+          <div class="input-group">
+            <span class="input-group-text bg-white"><i class="bi bi-search"></i></span>
+            <input type="text" id="searchInput" class="form-control" placeholder="ID Laporan, Titik, Nama..." onkeyup="applyFilters()">
+          </div>
+        </div>
+        <div class="col-md-2">
+          <label class="form-label small fw-bold text-muted">Unit Kerja</label>
+          <select id="filterUnit" class="form-select" onchange="applyFilters()">
+            <option value="">Semua Unit</option>
+          </select>
+        </div>
+        <div class="col-md-2">
+          <label class="form-label small fw-bold text-muted">Jenis Sarana</label>
+          <select id="filterSarana" class="form-select" onchange="applyFilters()">
+            <option value="">Semua Sarana</option>
+          </select>
+        </div>
+        <div class="col-md-2">
+          <label class="form-label small fw-bold text-muted">Status Kerusakan</label>
+          <select id="filterKerusakan" class="form-select" onchange="applyFilters()">
+            <option value="">Semua Status</option>
+            <option value="Ya">Ada Kerusakan (Ya)</option>
+            <option value="Tidak">Normal (Tidak)</option>
+          </select>
+        </div>
+        <div class="col-md-2">
+          <label class="form-label small fw-bold text-muted">Keparahan</label>
+          <select id="filterKeparahan" class="form-select" onchange="applyFilters()">
+            <option value="">Semua Tingkat</option>
+          </select>
+        </div>
+        <div class="col-md-1 d-grid">
+          <button type="button" class="btn btn-outline-secondary" onclick="resetFilters()" title="Reset Filter">
+            <i class="bi bi-x-circle"></i>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div class="row g-3 mb-4">
+      <div class="col-6 col-lg">
+        <div class="kpi-card">
+          <div class="d-flex justify-content-between align-items-center">
+            <span class="small fw-bold text-muted">TOTAL LAPORAN</span>
+            <div class="kpi-icon bg-primary bg-opacity-10 text-primary"><i class="bi bi-clipboard-data"></i></div>
+          </div>
+          <div class="kpi-value" id="kpiTotal">0</div>
+          <div class="small text-muted">Inspeksi tercatat</div>
+        </div>
+      </div>
+
+      <div class="col-6 col-lg">
+        <div class="kpi-card">
+          <div class="d-flex justify-content-between align-items-center">
+            <span class="small fw-bold text-muted">ADA KERUSAKAN</span>
+            <div class="kpi-icon bg-danger bg-opacity-10 text-danger"><i class="bi bi-exclamation-triangle-fill"></i></div>
+          </div>
+          <div class="kpi-value text-danger" id="kpiRusak">0</div>
+          <div class="small text-muted" id="kpiRusakPct">0% dari total</div>
+        </div>
+      </div>
+
+      <div class="col-6 col-lg">
+        <div class="kpi-card">
+          <div class="d-flex justify-content-between align-items-center">
+            <span class="small fw-bold text-muted">KEPARAHAN BERAT</span>
+            <div class="kpi-icon bg-warning bg-opacity-10 text-warning"><i class="bi bi-fire"></i></div>
+          </div>
+          <div class="kpi-value text-warning" id="kpiBerat">0</div>
+          <div class="small text-muted">Butuh penanganan segera</div>
+        </div>
+      </div>
+
+      <div class="col-6 col-lg">
+        <div class="kpi-card">
+          <div class="d-flex justify-content-between align-items-center">
+            <span class="small fw-bold text-muted">RATA-RATA TEKANAN</span>
+            <div class="kpi-icon bg-info bg-opacity-10 text-info"><i class="bi bi-speedometer2"></i></div>
+          </div>
+          <div class="kpi-value text-info" id="kpiTekanan">0.0 <span class="fs-6 fw-normal">bar</span></div>
+          <div class="small text-muted">Tekanan operasional</div>
+        </div>
+      </div>
+
+      <div class="col-12 col-lg">
+        <div class="kpi-card">
+          <div class="d-flex justify-content-between align-items-center">
+            <span class="small fw-bold text-muted">OFFLINE SYNC</span>
+            <div class="kpi-icon bg-success bg-opacity-10 text-success"><i class="bi bi-cloud-check-fill"></i></div>
+          </div>
+          <div class="kpi-value text-success" id="kpiSync">0%</div>
+          <div class="small text-muted">Data tersinkronisasi</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="row g-4 mb-4">
+      <div class="col-lg-4">
+        <div class="panel-card h-100">
+          <h6 class="fw-bold mb-3"><i class="bi bi-pie-chart-fill text-primary me-2"></i>Distribusi Tingkat Keparahan</h6>
+          <div class="chart-wrapper">
+            <canvas id="chartKeparahan"></canvas>
+          </div>
+        </div>
+      </div>
+      <div class="col-lg-4">
+        <div class="panel-card h-100">
+          <h6 class="fw-bold mb-3"><i class="bi bi-bar-chart-fill text-primary me-2"></i>Laporan per Jenis Sarana</h6>
+          <div class="chart-wrapper">
+            <canvas id="chartSarana"></canvas>
+          </div>
+        </div>
+      </div>
+      <div class="col-lg-4">
+        <div class="panel-card h-100">
+          <h6 class="fw-bold mb-3"><i class="bi bi-activity text-primary me-2"></i>Tren Tekanan Air (Bar) - 15 Terbaru</h6>
+          <div class="chart-wrapper">
+            <canvas id="chartTekanan"></canvas>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel-card">
+      <div class="d-flex justify-content-between align-items-center mb-3">
+        <div>
+          <h5 class="fw-bold mb-0">Log Inspeksi & Kerusakan Sarana</h5>
+          <small class="text-muted">Menampilkan <span id="showingCount" class="fw-bold text-dark">0</span> laporan lapangan</small>
+        </div>
+      </div>
+
+      <div class="table-responsive">
+        <table class="table table-hover align-middle" id="dataTable">
+          <thead>
+            <tr>
+              <th>ID & Waktu</th>
+              <th>Petugas / Unit</th>
+              <th>Titik & Jenis Sarana</th>
+              <th>Status & Keparahan</th>
+              <th>Parameter Teknis</th>
+              <th>Penyebab & Catatan</th>
+              <th>Lokasi</th>
+              <th class="text-center">Foto</th>
+            </tr>
+          </thead>
+          <tbody id="tableBody"></tbody>
+        </table>
+      </div>
+    </div>
+
+  </div>
+
+  <div class="modal fade" id="detailModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-centered">
+      <div class="modal-content border-0 shadow-lg rounded-4">
+        <div class="modal-header border-bottom-0">
+          <h5 class="modal-title fw-bold" id="modalTitle">Detail Laporan</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+        </div>
+        <div class="modal-body" id="modalBody"></div>
+      </div>
+    </div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
+  <script>
+    var allData = [];
+    var filteredData = [];
+    var charts = {};
+    var currentSlide = 0;
+
+    function goToSlide(index) {
+      var slides = document.querySelectorAll('.slide-item');
+      var dots = document.querySelectorAll('.slide-dot');
+      if (!slides.length || !dots.length) return;
+      slides[currentSlide].classList.remove('active');
+      dots[currentSlide].classList.remove('active');
+      currentSlide = index;
+      slides[currentSlide].classList.add('active');
+      dots[currentSlide].classList.add('active');
+    }
+
+    setInterval(function() {
+      goToSlide((currentSlide + 1) % 6);
+    }, 5000);
+
+    function hideLoading() {
+      var el = document.getElementById('loadingOverlay');
+      if (el) el.style.display = 'none';
+    }
+
+    function runPingTest() {
+      var out = document.getElementById('pingResult');
+      out.innerText = 'Menghubungi server...';
+      if (!window.google || !google.script || !google.script.run) {
+        out.innerText = 'google.script.run tidak tersedia di konteks ini.';
+        return;
+      }
+      google.script.run
+        .withSuccessHandler(function(res) {
+          out.innerText = 'Server merespons: ' + JSON.stringify(res);
+        })
+        .withFailureHandler(function(err) {
+          out.innerText = 'Server error: ' + (err && err.message ? err.message : String(err));
+        })
+        .pingTest();
+    }
+
+    function loadData() {
+      var overlay = document.getElementById('loadingOverlay');
+      var txt = document.getElementById('loadingText');
+      if (overlay) overlay.style.display = 'flex';
+      if (txt) txt.innerText = 'Menyinkronkan data dari Sheet Sarana...';
+
+      if (!window.google || !google.script || !google.script.run) {
+        if (txt) txt.innerText = 'Mode preview luar Apps Script: google.script.run tidak tersedia.';
+        return;
+      }
+
+      google.script.run
+        .withSuccessHandler(onDataLoaded)
+        .withFailureHandler(onDataError)
+        .getDashboardData();
+    }
+
+    function onDataLoaded(response) {
+      hideLoading();
+      if (!response || response.status === 'error') {
+        alert('Gagal memuat data: ' + (response ? response.message : 'Respons kosong'));
+        return;
+      }
+      allData = response.data || [];
+      var upd = document.getElementById('lastUpdatedText');
+      if (upd && response.lastUpdated) {
+        upd.innerText = 'Pembaruan: ' + response.lastUpdated;
+      }
+      populateFilterDropdowns();
+      applyFilters();
+    }
+
+    function onDataError(err) {
+      var txt = document.getElementById('loadingText');
+      var msg = (err && err.message) ? err.message : String(err);
+      if (txt) txt.innerText = 'Error server: ' + msg;
+    }
+
+    function populateFilterDropdowns() {
+      var units = Array.from(new Set(allData.map(function(d) { return d.unitKerja; }).filter(Boolean))).sort();
+      var sarana = Array.from(new Set(allData.map(function(d) { return d.jenisSarana; }).filter(Boolean))).sort();
+      var keparahan = Array.from(new Set(allData.map(function(d) { return d.keparahan; }).filter(Boolean))).sort();
+
+      fillSelect('filterUnit', units, 'Semua Unit');
+      fillSelect('filterSarana', sarana, 'Semua Sarana');
+      fillSelect('filterKeparahan', keparahan, 'Semua Tingkat');
+    }
+
+    function fillSelect(id, items, defaultText) {
+      var sel = document.getElementById(id);
+      if (!sel) return;
+      var html = '<option value="">' + defaultText + '</option>';
+      items.forEach(function(item) {
+        html += '<option value="' + item.replace(/"/g, '&quot;') + '">' + item + '</option>';
+      });
+      sel.innerHTML = html;
+    }
+
+    function applyFilters() {
+      var q = (document.getElementById('searchInput').value || '').toLowerCase();
+      var unit = document.getElementById('filterUnit').value;
+      var sarana = document.getElementById('filterSarana').value;
+      var kerusakan = (document.getElementById('filterKerusakan').value || '').toLowerCase();
+      var keparahan = document.getElementById('filterKeparahan').value;
+
+      filteredData = allData.filter(function(d) {
+        var matchSearch = !q ||
+          String(d.idLaporan).toLowerCase().indexOf(q) !== -1 ||
+          String(d.titikKerusakan).toLowerCase().indexOf(q) !== -1 ||
+          String(d.nama).toLowerCase().indexOf(q) !== -1 ||
+          String(d.catatan).toLowerCase().indexOf(q) !== -1;
+        var matchUnit = !unit || d.unitKerja === unit;
+        var matchSarana = !sarana || d.jenisSarana === sarana;
+        var matchKerusakan = !kerusakan || String(d.adaKerusakan).toLowerCase().indexOf(kerusakan) !== -1;
+        var matchKeparahan = !keparahan || d.keparahan === keparahan;
+        return matchSearch && matchUnit && matchSarana && matchKerusakan && matchKeparahan;
+      });
+
+      updateKPIs();
+      updateCharts();
+      renderTable();
+    }
+
+    function resetFilters() {
+      document.getElementById('searchInput').value = '';
+      document.getElementById('filterUnit').value = '';
+      document.getElementById('filterSarana').value = '';
+      document.getElementById('filterKerusakan').value = '';
+      document.getElementById('filterKeparahan').value = '';
+      applyFilters();
+    }
+
+    function updateKPIs() {
+      var total = filteredData.length;
+      var rusak = filteredData.filter(function(d) {
+        var s = String(d.adaKerusakan).toLowerCase();
+        return s === 'ya' || s === 'ada';
+      }).length;
+      var berat = filteredData.filter(function(d) {
+        var k = String(d.keparahan).toLowerCase();
+        return k === 'berat' || k === 'kritis' || k === 'tinggi';
+      }).length;
+
+      var tekananValid = filteredData.filter(function(d) { return d.tekananBar > 0; });
+      var avgTekanan = tekananValid.length
+        ? (tekananValid.reduce(function(acc, cur) { return acc + cur.tekananBar; }, 0) / tekananValid.length).toFixed(2)
+        : '0.00';
+
+      var synced = filteredData.filter(function(d) {
+        var o = String(d.offlineSync).toLowerCase();
+        return o === 'ya' || o === 'true' || o === 'synced' || o === 'berhasil' || o === '1';
+      }).length;
+      var syncPct = total ? Math.round((synced / total) * 100) : 0;
+
+      document.getElementById('kpiTotal').innerText = total;
+      document.getElementById('kpiRusak').innerText = rusak;
+      document.getElementById('kpiRusakPct').innerText = total ? (Math.round((rusak / total) * 100) + '% dari laporan') : '0%';
+      document.getElementById('kpiBerat').innerText = berat;
+      document.getElementById('kpiTekanan').innerHTML = avgTekanan + ' <span class="fs-6 fw-normal">bar</span>';
+      document.getElementById('kpiSync').innerText = syncPct + '%';
+    }
+
+    function updateCharts() {
+      if (typeof Chart === 'undefined') return;
+
+      var sevCounts = {};
+      filteredData.forEach(function(d) {
+        var k = d.keparahan || 'Tidak Diketahui';
+        sevCounts[k] = (sevCounts[k] || 0) + 1;
+      });
+
+      renderChart('chartKeparahan', 'doughnut', {
+        labels: Object.keys(sevCounts),
+        datasets: [{
+          data: Object.values(sevCounts),
+          backgroundColor: ['#ef4444', '#f59e0b', '#0ea5e9', '#10b981', '#8b5cf6'],
+          borderWidth: 2
+        }]
+      }, {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: { legend: { position: 'right' } }
+      });
+
+      var saranaCounts = {};
+      filteredData.forEach(function(d) {
+        var s = d.jenisSarana || 'Lainnya';
+        saranaCounts[s] = (saranaCounts[s] || 0) + 1;
+      });
+
+      renderChart('chartSarana', 'bar', {
+        labels: Object.keys(saranaCounts),
+        datasets: [{
+          label: 'Jumlah Laporan',
+          data: Object.values(saranaCounts),
+          backgroundColor: '#0f4c81',
+          borderRadius: 6
+        }]
+      }, {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: { legend: { display: false } },
+        scales: { y: { beginAtZero: true, ticks: { precision: 0 } } }
+      });
+
+      var recent15 = filteredData.slice(0, 15).reverse();
+      renderChart('chartTekanan', 'line', {
+        labels: recent15.map(function(d) { return d.idLaporan; }),
+        datasets: [{
+          label: 'Tekanan (Bar)',
+          data: recent15.map(function(d) { return d.tekananBar; }),
+          borderColor: '#00a8cc',
+          backgroundColor: 'rgba(0, 168, 204, 0.15)',
+          fill: true,
+          tension: 0.35,
+          pointRadius: 4
+        }]
+      }, {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: { legend: { display: false } },
+        scales: { y: { beginAtZero: true } }
+      });
+    }
+
+    function renderChart(canvasId, type, data, options) {
+      if (charts[canvasId]) {
+        charts[canvasId].destroy();
+      }
+      var canvas = document.getElementById(canvasId);
+      if (!canvas) return;
+      charts[canvasId] = new Chart(canvas.getContext('2d'), { type: type, data: data, options: options });
+    }
+
+    function renderTable() {
+      var tbody = document.getElementById('tableBody');
+      document.getElementById('showingCount').innerText = filteredData.length;
+
+      if (!filteredData.length) {
+        tbody.innerHTML = '<tr><td colspan="8" class="text-center py-4 text-muted">Tidak ada data yang sesuai dengan filter.</td></tr>';
+        return;
+      }
+
+      tbody.innerHTML = filteredData.map(function(row, idx) {
+        var sevClass = 'sev-' + String(row.keparahan).toLowerCase().replace(/\s+/g, '');
+        var hasCoords = row.latitude && row.longitude;
+        var mapsLink = hasCoords ? ('https://www.google.com/maps?q=' + encodeURIComponent(row.latitude + ',' + row.longitude)) : '#';
+
+        var photoHtml = row.fotoUrl
+          ? '<img src="' + row.fotoUrl + '" class="photo-thumb" alt="Foto Sarana" onclick="openDetail(' + idx + ')" onerror="this.src=\'https://placehold.co/100x100?text=No+Img\'">'
+          : '<span class="badge bg-light text-muted border">Tanpa Foto</span>';
+
+        return '<tr>' +
+          '<td><div class="fw-bold text-primary" style="cursor:pointer" onclick="openDetail(' + idx + ')">' + row.idLaporan + '</div><small class="text-muted">' + row.waktu + '</small><div class="small text-secondary">Tugas: ' + row.idTugas + '</div></td>' +
+          '<td><div class="fw-semibold">' + row.nama + '</div><small class="text-muted">' + row.idPegawai + ' • ' + row.unitKerja + '</small></td>' +
+          '<td><div class="fw-semibold">' + row.titikKerusakan + '</div><span class="badge bg-light text-dark border">' + row.jenisSarana + '</span></td>' +
+          '<td><div class="mb-1">Rusak: <strong>' + row.adaKerusakan + '</strong></div><span class="badge-severity ' + sevClass + '">' + row.keparahan + '</span></td>' +
+          '<td><div class="small">Tekanan: <strong>' + row.tekananBar + ' bar</strong></div><div class="small">Aliran: <strong>' + row.aliranAir + '</strong> | Air: ' + row.kualitasAir + '</div><div class="small text-muted">Spec: ' + row.diameterMaterial + '</div></td>' +
+          '<td style="max-width: 220px;"><div class="small fw-semibold text-truncate" title="' + row.perkiraanPenyebab + '">' + row.perkiraanPenyebab + '</div><div class="small text-muted text-truncate" title="' + row.catatan + '">' + row.catatan + '</div></td>' +
+          '<td>' + (hasCoords ? '<a href="' + mapsLink + '" target="_blank" class="btn btn-sm btn-outline-primary rounded-pill py-0 px-2"><i class="bi bi-geo-alt-fill"></i> Peta</a>' : '<span class="text-muted small">-</span>') + '</td>' +
+          '<td class="text-center">' + photoHtml + '</td>' +
+        '</tr>';
+      }).join('');
+    }
+
+    function openDetail(index) {
+      var d = filteredData[index];
+      if (!d) return;
+      document.getElementById('modalTitle').innerText = 'Detail Laporan #' + d.idLaporan;
+
+      var imgSection = d.fotoUrl
+        ? '<img src="' + d.fotoUrl + '" class="img-fluid rounded-3 w-100 mb-3 border" style="max-height: 360px; object-fit: cover;">'
+        : '<div class="alert alert-secondary text-center">Tidak ada dokumentasi foto terlampir.</div>';
+
+      document.getElementById('modalBody').innerHTML =
+        imgSection +
+        '<div class="row g-3 small">' +
+          '<div class="col-md-6">' +
+            '<p class="mb-1"><strong>Waktu Laporan:</strong> ' + d.waktu + '</p>' +
+            '<p class="mb-1"><strong>Petugas:</strong> ' + d.nama + ' (' + d.idPegawai + ')</p>' +
+            '<p class="mb-1"><strong>Unit Kerja:</strong> ' + d.unitKerja + '</p>' +
+            '<p class="mb-1"><strong>ID Tugas:</strong> ' + d.idTugas + '</p>' +
+            '<p class="mb-1"><strong>Offline Sync:</strong> ' + d.offlineSync + '</p>' +
+          '</div>' +
+          '<div class="col-md-6">' +
+            '<p class="mb-1"><strong>Titik Kerusakan:</strong> ' + d.titikKerusakan + '</p>' +
+            '<p class="mb-1"><strong>Jenis Sarana:</strong> ' + d.jenisSarana + '</p>' +
+            '<p class="mb-1"><strong>Status / Keparahan:</strong> ' + d.adaKerusakan + ' (' + d.keparahan + ')</p>' +
+            '<p class="mb-1"><strong>Tekanan / Aliran:</strong> ' + d.tekananBar + ' bar / ' + d.aliranAir + '</p>' +
+            '<p class="mb-1"><strong>Kualitas Air / Material:</strong> ' + d.kualitasAir + ' / ' + d.diameterMaterial + '</p>' +
+          '</div>' +
+          '<div class="col-12 border-top pt-2">' +
+            '<p class="mb-1"><strong>Perkiraan Penyebab:</strong> ' + d.perkiraanPenyebab + '</p>' +
+            '<p class="mb-0"><strong>Catatan Lapangan:</strong> ' + d.catatan + '</p>' +
+          '</div>' +
+        '</div>';
+
+      new bootstrap.Modal(document.getElementById('detailModal')).show();
+    }
+
+    function prepareAndPrint() {
+      var now = new Date().toLocaleString('id-ID', { dateStyle: 'full', timeStyle: 'short' });
+      document.getElementById('printDate').innerText = 'Dicetak pada: ' + now;
+      var unit = document.getElementById('filterUnit').value || 'Semua Unit';
+      var sarana = document.getElementById('filterSarana').value || 'Semua Sarana';
+      var keparahan = document.getElementById('filterKeparahan').value || 'Semua Keparahan';
+      document.getElementById('printFilterSummary').innerText = 'Filter: ' + unit + ' | ' + sarana + ' | ' + keparahan + ' (' + filteredData.length + ' Data)';
+      setTimeout(function() { window.print(); }, 250);
+    }
+
+    window.addEventListener('load', function() {
+      setTimeout(loadData, 150);
+    });
+  </script>
+</body>
+</html>
