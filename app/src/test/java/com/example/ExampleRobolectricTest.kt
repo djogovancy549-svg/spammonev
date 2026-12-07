@@ -55,7 +55,7 @@ class ExampleRobolectricTest {
       com.example.data.AppEndpoints.PRIMARY_DEPLOY_URL.contains("AKfycbyLvTOYFf_DF5sUEgjBtnx84J-bSV4j0-3fNGvvc_oulRY0qiUmBzcBn5Ava8FuL3h6")
     )
     org.junit.Assert.assertTrue(
-      com.example.data.AppEndpoints.SPAM_MOBILE_URL.contains("AKfycbxYWADoBt-yu4KYkiStuMTk_r0Xdv2Hd8LaT5H0DlDpZvadMME8ZYwAthuynBqWuUwj")
+      com.example.data.AppEndpoints.SPAM_MOBILE_URL.contains("AKfycbwtTRfpvm9vIoeB5xgcdN3DZ7QAbMJgQYW1QEnuf0BcXMC8G1eewCs8AU9sZ-ygQDaa")
     )
     assertEquals(3, com.example.data.ThemeMode.entries.size)
   }
@@ -64,7 +64,7 @@ class ExampleRobolectricTest {
   fun `cybersecurity url allowlist accepts https apps script and blocks untrusted hosts`() {
     org.junit.Assert.assertTrue(
       com.example.security.CyberSecurityGuard.isTrustedApiUrl(
-        "https://script.google.com/macros/s/AKfycbxYWADoBt-yu4KYkiStuMTk_r0Xdv2Hd8LaT5H0DlDpZvadMME8ZYwAthuynBqWuUwj/exec"
+        "https://script.google.com/macros/s/AKfycbwtTRfpvm9vIoeB5xgcdN3DZ7QAbMJgQYW1QEnuf0BcXMC8G1eewCs8AU9sZ-ygQDaa/exec"
       )
     )
     org.junit.Assert.assertTrue(

@@ -47,34 +47,45 @@ class AppsScriptRepository {
             val cleanUrl = saranaUrl.trim()
             require(cleanUrl.startsWith("https://")) { "URL Sarana belum diatur" }
 
-            // 1. Try GET getDashboardData
+            // 1. Try POST listFacilityReports (Mobile) or listSarana (Admin)
             var body = ""
-            runCatching {
-                val sep = if (cleanUrl.contains("?")) "&" else "?"
-                val request = Request.Builder()
-                    .url("${cleanUrl}${sep}action=getDashboardData")
-                    .get()
-                    .build()
-                client.newCall(request).execute().use { resp ->
-                    if (resp.isSuccessful) {
-                        body = resp.body?.string().orEmpty()
-                    }
-                }
-            }
-
-            // 2. If GET was empty or HTML, try POST listFacilityReports
-            if (body.isBlank() || body.trim().startsWith("<") || !body.trim().startsWith("{")) {
+            fun postAction(actionName: String): String {
                 val postPayload = JSONObject().apply {
-                    put("action", "listFacilityReports")
+                    put("action", actionName)
                     put("token", token)
                 }
                 val postReq = Request.Builder()
                     .url(cleanUrl)
                     .post(postPayload.toString().toRequestBody(jsonMediaType))
                     .build()
-                client.newCall(postReq).execute().use { resp ->
-                    if (resp.isSuccessful) {
-                        body = resp.body?.string().orEmpty()
+                return runCatching {
+                    client.newCall(postReq).execute().use { resp ->
+                        if (resp.isSuccessful) resp.body?.string().orEmpty() else ""
+                    }
+                }.getOrDefault("")
+            }
+
+            if (token.isNotBlank()) {
+                body = postAction("listSarana")
+                val bTrim = body.trim()
+                val errLower = bTrim.lowercase()
+                if (bTrim.isBlank() || bTrim.startsWith("<") || errLower.contains("aksi tidak dikenal") || errLower.contains("permintaan tidak dikenal")) {
+                    body = postAction("listFacilityReports")
+                }
+            }
+
+            // 2. Fallback to GET getDashboardData if still empty/HTML
+            if (body.isBlank() || body.trim().startsWith("<") || (!body.trim().startsWith("{") && !body.trim().startsWith("["))) {
+                runCatching {
+                    val sep = if (cleanUrl.contains("?")) "&" else "?"
+                    val request = Request.Builder()
+                        .url("${cleanUrl}${sep}action=getDashboardData")
+                        .get()
+                        .build()
+                    client.newCall(request).execute().use { resp ->
+                        if (resp.isSuccessful) {
+                            body = resp.body?.string().orEmpty()
+                        }
                     }
                 }
             }
@@ -82,13 +93,16 @@ class AppsScriptRepository {
             val trimmed = body.trim()
             if (trimmed.startsWith("{")) {
                 val json = JSONObject(trimmed)
-                if (json.has("error") && !json.optBoolean("ok", true)) {
-                    error(json.optString("error"))
+                if (!json.optBoolean("ok", true) || (json.has("error") && !json.optBoolean("ok", true))) {
+                    val errMsg = json.optString("error").ifBlank { json.optString("msg") }
+                    error(errMsg.ifBlank { "Gagal memuat data sarana" })
                 }
                 val rawArr = when {
                     json.has("data") && json.opt("data") is JSONArray -> json.getJSONArray("data")
                     json.has("items") && json.opt("items") is JSONArray -> json.getJSONArray("items")
+                    json.has("rows") && json.opt("rows") is JSONArray -> json.getJSONArray("rows")
                     json.optJSONObject("data")?.has("reports") == true -> json.getJSONObject("data").getJSONArray("reports")
+                    json.optJSONObject("data")?.has("rows") == true -> json.getJSONObject("data").getJSONArray("rows")
                     else -> JSONArray()
                 }
                 buildList {
@@ -112,18 +126,37 @@ class AppsScriptRepository {
     }
 
     private fun parseSaranaItem(o: JSONObject, index: Int): SaranaItem {
-        val photoLinksArr = o.optJSONArray("photoLinks")
+        val photoLinksArr = o.optJSONArray("photoLinks") ?: o.optJSONArray("foto")
         val firstPhoto = if (photoLinksArr != null && photoLinksArr.length() > 0) {
             photoLinksArr.optString(0)
         } else {
             o.optString("fotoUrl", "")
         }
 
-        val hasDamage = if (o.has("hasDamage")) {
-            if (o.optBoolean("hasDamage", true)) "Ya" else "Tidak"
-        } else {
-            o.optString("adaKerusakan", "Ya")
+        val hasDamage = when {
+            o.has("hasDamage") -> if (o.optBoolean("hasDamage", true)) "Ya" else "Tidak"
+            o.opt("adaKerusakan") is Boolean -> if (o.optBoolean("adaKerusakan", true)) "Ya" else "Tidak"
+            else -> o.optString("adaKerusakan", "Ya")
         }
+
+        val tekanVal = when {
+            o.has("tekananBar") && !o.isNull("tekananBar") -> o.optDouble("tekananBar", 0.0)
+            o.has("pressureBar") && !o.isNull("pressureBar") -> o.optDouble("pressureBar", 0.0)
+            o.has("tekanan") && !o.isNull("tekanan") -> o.optDouble("tekanan", 0.0)
+            else -> 0.0
+        }
+
+        val latStr = if (!o.isNull("latitude") && o.optString("latitude").isNotBlank()) {
+            o.optString("latitude")
+        } else if (!o.isNull("lat")) {
+            o.optString("lat", "")
+        } else ""
+
+        val lngStr = if (!o.isNull("longitude") && o.optString("longitude").isNotBlank()) {
+            o.optString("longitude")
+        } else if (!o.isNull("lng")) {
+            o.optString("lng", "")
+        } else ""
 
         return SaranaItem(
             idLaporan = o.optString("idLaporan", o.optString("id", "SR-${index + 1}")),
@@ -132,18 +165,18 @@ class AppsScriptRepository {
             namaPegawai = o.optString("nama", o.optString("staffName", o.optString("namaPegawai", "-"))),
             unitKerja = o.optString("unitKerja", o.optString("unit", "-")),
             idTugas = o.optString("idTugas", o.optString("taskId", "-")),
-            titikKerusakan = o.optString("titikKerusakan", o.optString("locationPoint", "-")),
-            jenisSarana = o.optString("jenisSarana", o.optString("facilityType", "Lainnya")),
+            titikKerusakan = o.optString("titikKerusakan", o.optString("titik", o.optString("locationPoint", "-"))),
+            jenisSarana = o.optString("jenisSarana", o.optString("jenis", o.optString("facilityType", "Lainnya"))),
             adaKerusakan = hasDamage,
             keparahan = o.optString("keparahan", o.optString("severity", "Sedang")),
-            perkiraanPenyebab = o.optString("perkiraanPenyebab", o.optString("suspectedCause", "-")),
+            perkiraanPenyebab = o.optString("perkiraanPenyebab", o.optString("penyebab", o.optString("suspectedCause", "-"))),
             kualitasAir = o.optString("kualitasAir", o.optString("waterQuality", "Jernih")),
-            tekananBar = if (o.has("tekananBar")) o.optDouble("tekananBar", 0.0) else o.optDouble("pressureBar", 0.0),
-            aliranAir = o.optString("aliranAir", o.optString("flowStatus", "Lancar")),
-            diameterMaterial = o.optString("diameterMaterial", o.optString("pipeDiameter", "-")),
+            tekananBar = if (tekanVal.isNaN()) 0.0 else tekanVal,
+            aliranAir = o.optString("aliranAir", o.optString("aliran", o.optString("flowStatus", "Lancar"))),
+            diameterMaterial = o.optString("diameterMaterial", o.optString("diameter", o.optString("pipeDiameter", "-"))),
             catatan = o.optString("catatan", o.optString("notes", "-")),
-            latitude = o.optString("latitude", ""),
-            longitude = o.optString("longitude", ""),
+            latitude = latStr,
+            longitude = lngStr,
             fotoUrl = firstPhoto,
             offlineSync = o.optString("offlineSync", "-")
         )
@@ -178,8 +211,9 @@ class AppsScriptRepository {
                 if (!resp.isSuccessful) error("HTTP ${resp.code}: ${resp.message}")
                 if (!body.startsWith("{")) error("Endpoint login tidak mengembalikan JSON")
                 val root = JSONObject(body)
-                if (root.has("error") && !root.optBoolean("ok", false)) {
-                    error(root.optString("error").ifBlank { "Login gagal" })
+                if (!root.optBoolean("ok", true) || root.has("error")) {
+                    val errMsg = root.optString("error").ifBlank { root.optString("msg") }
+                    error(errMsg.ifBlank { "Login gagal" })
                 }
                 val data = root.optJSONObject("data") ?: root
                 val userObj = data.optJSONObject("user")
@@ -227,12 +261,13 @@ class AppsScriptRepository {
 
             client.newCall(request).execute().use { resp ->
                 val body = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) error("HTTP ${resp.code}: ${resp.message}")
+                if (!resp.isSuccessful) error("[$action] HTTP ${resp.code}: ${resp.message}")
                 val trimmed = body.trim()
                 if (trimmed.startsWith("{")) {
                     val obj = JSONObject(trimmed)
-                    if (obj.has("error") && !obj.optBoolean("ok", false)) {
-                        error(obj.optString("error"))
+                    if (!obj.optBoolean("ok", true) || (obj.has("error") && !obj.optBoolean("ok", false))) {
+                        val errMsg = obj.optString("error").ifBlank { obj.optString("msg") }
+                        error("[$action] ${errMsg.ifBlank { "Permintaan ditolak oleh server" }}")
                     }
                     // Unwrap { ok: true, data: { ... } } if Apps Script wraps payload in 'data'
                     val innerData = obj.optJSONObject("data")
@@ -240,12 +275,25 @@ class AppsScriptRepository {
                 } else if (trimmed.startsWith("[")) {
                     JSONObject().put("items", JSONArray(trimmed))
                 } else if (trimmed.startsWith("<")) {
-                    error("Endpoint mengembalikan halaman HTML, bukan JSON API")
+                    val detail = summarizeHtmlError(trimmed)
+                    error("[$action] Endpoint mengembalikan halaman HTML ($detail)")
                 } else {
                     JSONObject()
                 }
             }
         }
+    }
+
+    private fun summarizeHtmlError(html: String): String {
+        val titleMatch = Regex("<title[^>]*>(.*?)</title>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+            .find(html)?.groupValues?.getOrNull(1).orEmpty()
+        val bodyText = html.replace(Regex("<script[^>]*>.*?</script>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), " ")
+            .replace(Regex("<style[^>]*>.*?</style>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), " ")
+            .replace(Regex("<[^>]+>"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        val raw = titleMatch.ifBlank { bodyText }.replace(Regex("\\s+"), " ").trim()
+        return if (raw.isBlank()) "bukan JSON API" else raw.take(120)
     }
 
     private fun parseKinerjaRow(o: JSONObject, fallbackPeriode: String): KinerjaRecord {
@@ -532,81 +580,73 @@ class AppsScriptRepository {
             val cleanUrl = adminUrl.trim()
             require(cleanUrl.startsWith("https://")) { "URL Admin belum diatur" }
 
-            val payload = JSONObject().apply {
-                put("action", "listTasks")
-                put("token", token)
+            fun executeTaskAction(actionName: String): String {
+                val payload = JSONObject().apply {
+                    put("action", actionName)
+                    put("token", token)
+                }
+                val request = Request.Builder()
+                    .url(cleanUrl)
+                    .post(payload.toString().toRequestBody(jsonMediaType))
+                    .build()
+                return client.newCall(request).execute().use { resp ->
+                    if (!resp.isSuccessful) error("HTTP ${resp.code}: ${resp.message}")
+                    resp.body?.string().orEmpty()
+                }
             }
 
-            val request = Request.Builder()
-                .url(cleanUrl)
-                .post(payload.toString().toRequestBody(jsonMediaType))
-                .build()
+            var body = executeTaskAction("listTasks")
+            val lowerCheck = body.lowercase()
+            if (lowerCheck.contains("permintaan tidak dikenal") || lowerCheck.contains("aksi tidak dikenal")) {
+                body = executeTaskAction("listTugas")
+            }
 
-            client.newCall(request).execute().use { resp ->
-                val body = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) error("HTTP ${resp.code}: ${resp.message}")
-                val trimmed = body.trim()
-                if (trimmed.startsWith("{")) {
-                    val json = JSONObject(trimmed)
-                    if (json.has("error") && !json.optBoolean("ok", false)) {
-                        error(json.optString("error"))
-                    }
-                    val dataObj = json.optJSONObject("data")
-                    val rawArr = when {
-                        dataObj != null && dataObj.has("tasks") -> dataObj.getJSONArray("tasks")
-                        json.has("tasks") -> json.getJSONArray("tasks")
-                        json.has("items") -> json.getJSONArray("items")
-                        json.opt("data") is JSONArray -> json.getJSONArray("data")
-                        else -> JSONArray()
-                    }
+            fun mapTaskObj(o: JSONObject, i: Int): TugasItem = TugasItem(
+                id = o.optString("id", o.optString("idTugas", "T${i + 1}")),
+                idPegawai = o.optString("staffId", o.optString("idPegawai", "")),
+                namaPegawai = o.optString("staffName", o.optString("namaStaf", o.optString("nama", ""))),
+                judul = o.optString("title", o.optString("judul", o.optString("judulTugas", ""))),
+                deskripsi = o.optString("description", o.optString("deskripsi", "")),
+                lokasi = o.optString("location", o.optString("lokasi", "")),
+                tenggat = o.optString("deadline", o.optString("dueAt", o.optString("tenggat", ""))),
+                status = o.optString("status", "Diberikan"),
+                prioritas = o.optString("priority", o.optString("prioritas", "Normal")),
+                dibuatOleh = o.optString("leaderName", o.optString("namaPimpinan", "Pimpinan")),
+                laporanSelesai = o.optString("executionReport", o.optString("laporanPelaksanaan", o.optString("laporan", ""))),
+                sumberLaporanId = if (o.isNull("sourceId")) null else o.optString("sourceId")
+            )
 
-                    buildList {
-                        for (i in 0 until rawArr.length()) {
-                            val o = rawArr.getJSONObject(i)
-                            add(
-                                TugasItem(
-                                    id = o.optString("id", o.optString("idTugas", "T${i + 1}")),
-                                    idPegawai = o.optString("staffId", o.optString("idPegawai", "")),
-                                    namaPegawai = o.optString("staffName", o.optString("namaStaf", o.optString("nama", ""))),
-                                    judul = o.optString("title", o.optString("judul", o.optString("judulTugas", ""))),
-                                    deskripsi = o.optString("description", o.optString("deskripsi", "")),
-                                    lokasi = o.optString("location", o.optString("lokasi", "")),
-                                    tenggat = o.optString("deadline", o.optString("dueAt", o.optString("tenggat", ""))),
-                                    status = o.optString("status", "Diberikan"),
-                                    prioritas = o.optString("priority", o.optString("prioritas", "Normal")),
-                                    dibuatOleh = o.optString("leaderName", o.optString("namaPimpinan", "Pimpinan")),
-                                    laporanSelesai = o.optString("executionReport", o.optString("laporanPelaksanaan", "")),
-                                    sumberLaporanId = if (o.isNull("sourceId")) null else o.optString("sourceId")
-                                )
-                            )
-                        }
-                    }
-                } else if (trimmed.startsWith("[")) {
-                    val arr = JSONArray(trimmed)
-                    buildList {
-                        for (i in 0 until arr.length()) {
-                            val o = arr.getJSONObject(i)
-                            add(
-                                TugasItem(
-                                    id = o.optString("id", o.optString("idTugas", "T${i + 1}")),
-                                    idPegawai = o.optString("staffId", o.optString("idPegawai", "")),
-                                    namaPegawai = o.optString("staffName", o.optString("namaStaf", o.optString("nama", ""))),
-                                    judul = o.optString("title", o.optString("judul", o.optString("judulTugas", ""))),
-                                    deskripsi = o.optString("description", o.optString("deskripsi", "")),
-                                    lokasi = o.optString("location", o.optString("lokasi", "")),
-                                    tenggat = o.optString("deadline", o.optString("dueAt", o.optString("tenggat", ""))),
-                                    status = o.optString("status", "Diberikan"),
-                                    prioritas = o.optString("priority", o.optString("prioritas", "Normal")),
-                                    dibuatOleh = o.optString("leaderName", o.optString("namaPimpinan", "Pimpinan")),
-                                    laporanSelesai = o.optString("executionReport", o.optString("laporanPelaksanaan", "")),
-                                    sumberLaporanId = if (o.isNull("sourceId")) null else o.optString("sourceId")
-                                )
-                            )
-                        }
-                    }
-                } else {
-                    emptyList()
+            val trimmed = body.trim()
+            if (trimmed.startsWith("{")) {
+                val json = JSONObject(trimmed)
+                if (!json.optBoolean("ok", true) || (json.has("error") && !json.optBoolean("ok", false))) {
+                    val errMsg = json.optString("error").ifBlank { json.optString("msg") }
+                    error(errMsg.ifBlank { "Gagal memuat daftar tugas" })
                 }
+                val dataObj = json.optJSONObject("data")
+                val rawArr = when {
+                    dataObj != null && dataObj.has("tasks") -> dataObj.getJSONArray("tasks")
+                    json.has("tasks") -> json.getJSONArray("tasks")
+                    json.has("items") -> json.getJSONArray("items")
+                    json.opt("data") is JSONArray -> json.getJSONArray("data")
+                    else -> JSONArray()
+                }
+                buildList {
+                    for (i in 0 until rawArr.length()) {
+                        add(mapTaskObj(rawArr.getJSONObject(i), i))
+                    }
+                }
+            } else if (trimmed.startsWith("[")) {
+                val arr = JSONArray(trimmed)
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        add(mapTaskObj(arr.getJSONObject(i), i))
+                    }
+                }
+            } else if (trimmed.startsWith("<")) {
+                error("Endpoint mengembalikan halaman HTML, bukan JSON API")
+            } else {
+                emptyList()
             }
         }
     }
@@ -633,14 +673,14 @@ class AppsScriptRepository {
                     }
                     add(
                         SuratPeringatanItem(
-                            id = o.optString("id", o.optString("idSp", o.optString("idSP", "SP-${i + 1}"))),
-                            idPegawai = o.optString("idPegawai", o.optString("staffId", "")),
-                            namaPegawai = o.optString("namaPegawai", o.optString("staffName", o.optString("namaStaf", o.optString("nama", "-")))),
-                            unit = o.optString("unit", o.optString("unitKerja", "-")),
-                            jenisSP = o.optString("jenisSP", o.optString("jenis", o.optString("level", "SP1"))),
-                            alasan = o.optString("alasan", o.optString("reason", o.optString("keterangan", "-"))),
-                            periode = o.optString("periode", ""),
-                            tanggalTerbit = o.optString("tanggalTerbit", o.optString("waktuTerbit", o.optString("createdAt", o.optString("tanggal", "")))),
+                            id = o.optString("id", o.optString("idSp", o.optString("idSP", o.optString("ID SP", "SP-${i + 1}")))),
+                            idPegawai = o.optString("idPegawai", o.optString("staffId", o.optString("ID Pegawai", ""))),
+                            namaPegawai = o.optString("namaPegawai", o.optString("staffName", o.optString("namaStaf", o.optString("Nama Staf", o.optString("nama", "-"))))),
+                            unit = o.optString("unit", o.optString("unitKerja", o.optString("Unit Kerja", "-"))),
+                            jenisSP = o.optString("jenisSP", o.optString("Jenis SP", o.optString("jenis", o.optString("level", "SP1")))),
+                            alasan = o.optString("alasan", o.optString("Alasan", o.optString("reason", o.optString("keterangan", "-")))),
+                            periode = o.optString("periode", o.optString("Periode", "")),
+                            tanggalTerbit = o.optString("tanggalTerbit", o.optString("waktuTerbit", o.optString("Waktu Terbit", o.optString("createdAt", o.optString("tanggal", ""))))),
                             tundaGaji = tundaBool,
                             statusMobile = o.optString("statusMobile", o.optString("status", "Terkirim ke spammobile"))
                         )
@@ -680,8 +720,9 @@ class AppsScriptRepository {
                 val trimmed = body.trim()
                 if (trimmed.startsWith("{")) {
                     val json = JSONObject(trimmed)
-                    if (json.has("error") && !json.optBoolean("ok", false)) {
-                        error(json.optString("error"))
+                    if (!json.optBoolean("ok", true) || (json.has("error") && !json.optBoolean("ok", false))) {
+                        val errMsg = json.optString("error").ifBlank { json.optString("msg") }
+                        error(errMsg.ifBlank { "Verifikasi tugas ditolak server" })
                     }
                     json
                 } else {
@@ -743,19 +784,19 @@ class AppsScriptRepository {
                 val trimmed = body.trim()
                 if (trimmed.startsWith("{")) {
                     val json = JSONObject(trimmed)
-                    if (json.has("error") && !json.optBoolean("ok", true)) {
-                        // If createTask not found, fallback to callAdminAction tambahTugas
-                        val adminRes = callAdminAction(adminUrl, token, "tambahTugas", listOf(mapOf(
-                            "id" to tugas.id,
+                    if (!json.optBoolean("ok", true) || (json.has("error") && !json.optBoolean("ok", true))) {
+                        // If createTask not found, fallback to Admin Code.gs saveTugas
+                        val adminRes = callAdminAction(adminUrl, token, "saveTugas", listOf(mapOf(
+                            "id" to "",
                             "idPegawai" to tugas.idPegawai,
-                            "namaPegawai" to tugas.namaPegawai,
-                            "judul" to tugas.judul,
-                            "deskripsi" to tugas.deskripsi,
-                            "lokasi" to tugas.lokasi,
-                            "tenggat" to tugas.tenggat,
+                            "namaPegawai" to CyberSecurityGuard.sanitizeSheetText(tugas.namaPegawai, 120),
+                            "judul" to safeJudul,
+                            "deskripsi" to safeDesk,
+                            "lokasi" to safeLokasi,
+                            "tenggat" to safeTenggat,
                             "status" to tugas.status,
                             "prioritas" to tugas.prioritas,
-                            "dibuatOleh" to tugas.dibuatOleh
+                            "dibuatOleh" to safeAuthor
                         )))
                         adminRes.getOrThrow()
                     } else {
@@ -820,8 +861,9 @@ class AppsScriptRepository {
                 val trimmed = body.trim()
                 if (trimmed.startsWith("{")) {
                     val json = JSONObject(trimmed)
-                    if (json.has("error") && !json.optBoolean("ok", false)) {
-                        error(json.optString("error"))
+                    if (!json.optBoolean("ok", true) || (json.has("error") && !json.optBoolean("ok", false))) {
+                        val errMsg = json.optString("error").ifBlank { json.optString("msg") }
+                        error(errMsg.ifBlank { "Gagal mengirim surat peringatan" })
                     }
                     json
                 } else {

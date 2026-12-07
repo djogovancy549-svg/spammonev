@@ -513,7 +513,10 @@ class SpamMonevViewModel(application: Application) : AndroidViewModel(applicatio
 
             fun inspectError(err: Throwable?) {
                 val msg = err?.message.orEmpty()
-                if (msg.contains("Sesi berakhir", ignoreCase = true) || msg.contains("Masuk kembali", ignoreCase = true)) {
+                if (msg.contains("Sesi berakhir", ignoreCase = true) ||
+                    msg.contains("Masuk kembali", ignoreCase = true) ||
+                    msg.contains("masuk lagi", ignoreCase = true)
+                ) {
                     sessionExpiredDetected = true
                 } else if (msg.isNotBlank()) {
                     warnings.add(msg)
@@ -521,16 +524,16 @@ class SpamMonevViewModel(application: Application) : AndroidViewModel(applicatio
             }
 
             val mobileSpRes = repo.fetchSuratPeringatan(mobileUrl, mobileToken)
-            val adminSpRes = repo.fetchSuratPeringatan(deployUrl, token)
+            val adminSpRes = if (mobileSpRes.isSuccess) Result.success(emptyList()) else repo.fetchSuratPeringatan(deployUrl, token)
             if (mobileSpRes.isSuccess || adminSpRes.isSuccess) {
                 val mergedSp = (mobileSpRes.getOrNull().orEmpty() + adminSpRes.getOrNull().orEmpty()).distinctBy { it.id }
                 _uiState.update { it.copy(suratPeringatanList = mergedSp) }
             }
 
-            var kinerjaRes = repo.fetchKinerja(deployUrl, token, periode)
+            var kinerjaRes = repo.fetchKinerja(mobileUrl, mobileToken, periode)
             if (kinerjaRes.isFailure) {
-                val mobileKinerja = repo.fetchKinerja(mobileUrl, mobileToken, periode)
-                if (mobileKinerja.isSuccess) kinerjaRes = mobileKinerja
+                val adminKinerja = repo.fetchKinerja(deployUrl, token, periode)
+                if (adminKinerja.isSuccess) kinerjaRes = adminKinerja
             }
             if (kinerjaRes.isSuccess) {
                 val list = kinerjaRes.getOrThrow()
@@ -551,30 +554,43 @@ class SpamMonevViewModel(application: Application) : AndroidViewModel(applicatio
                 }
             }
 
-            repo.fetchAnalisisBulanan(deployUrl, token, periode).onSuccess { analisis ->
-                _uiState.update { it.copy(analisisBulanan = analisis) }
-            }
-
-            repo.fetchCabangRekap(deployUrl, token, periode).onSuccess { (cabs, stafHarian) ->
-                _uiState.update {
-                    it.copy(cabangSummaryList = cabs, stafAbsenHarianList = stafHarian)
+            val mobileAnalisis = repo.fetchAnalisisBulanan(mobileUrl, mobileToken, periode)
+            if (mobileAnalisis.isSuccess) {
+                _uiState.update { it.copy(analisisBulanan = mobileAnalisis.getOrThrow()) }
+            } else {
+                repo.fetchAnalisisBulanan(deployUrl, token, periode).onSuccess { analisis ->
+                    _uiState.update { it.copy(analisisBulanan = analisis) }
+                }.onFailure {
+                    inspectError(mobileAnalisis.exceptionOrNull())
                 }
             }
 
-            val primaryStaf = repo.fetchStafList(deployUrl, token)
-            if (primaryStaf.isSuccess && !primaryStaf.getOrNull().isNullOrEmpty()) {
-                _uiState.update { it.copy(stafList = primaryStaf.getOrThrow()) }
+            val mobileCabang = repo.fetchCabangRekap(mobileUrl, mobileToken, periode)
+            if (mobileCabang.isSuccess) {
+                val (cabs, stafHarian) = mobileCabang.getOrThrow()
+                _uiState.update { it.copy(cabangSummaryList = cabs, stafAbsenHarianList = stafHarian) }
             } else {
-                repo.fetchStafList(mobileUrl, mobileToken).onSuccess { staf ->
+                repo.fetchCabangRekap(deployUrl, token, periode).onSuccess { (cabs, stafHarian) ->
+                    _uiState.update { it.copy(cabangSummaryList = cabs, stafAbsenHarianList = stafHarian) }
+                }.onFailure {
+                    inspectError(mobileCabang.exceptionOrNull())
+                }
+            }
+
+            val mobileStaf = repo.fetchStafList(mobileUrl, mobileToken)
+            if (mobileStaf.isSuccess && !mobileStaf.getOrNull().isNullOrEmpty()) {
+                _uiState.update { it.copy(stafList = mobileStaf.getOrThrow()) }
+            } else {
+                repo.fetchStafList(deployUrl, token).onSuccess { staf ->
                     _uiState.update { it.copy(stafList = staf) }
                 }
             }
 
-            val primaryLokasi = repo.fetchLokasiList(deployUrl, token)
-            if (primaryLokasi.isSuccess && !primaryLokasi.getOrNull().isNullOrEmpty()) {
-                _uiState.update { it.copy(lokasiList = primaryLokasi.getOrThrow()) }
+            val mobileLokasi = repo.fetchLokasiList(mobileUrl, mobileToken)
+            if (mobileLokasi.isSuccess && !mobileLokasi.getOrNull().isNullOrEmpty()) {
+                _uiState.update { it.copy(lokasiList = mobileLokasi.getOrThrow()) }
             } else {
-                repo.fetchLokasiList(mobileUrl, mobileToken).onSuccess { locs ->
+                repo.fetchLokasiList(deployUrl, token).onSuccess { locs ->
                     _uiState.update { it.copy(lokasiList = locs) }
                 }
             }
@@ -593,13 +609,13 @@ class SpamMonevViewModel(application: Application) : AndroidViewModel(applicatio
                 }
             }
 
-            val primarySarana = repo.fetchSaranaData(deployUrl, token)
-            if (primarySarana.isSuccess && !primarySarana.getOrNull().isNullOrEmpty()) {
-                _uiState.update { it.copy(saranaList = primarySarana.getOrThrow()) }
+            val mobileSarana = repo.fetchSaranaData(mobileUrl, mobileToken)
+            if (mobileSarana.isSuccess && !mobileSarana.getOrNull().isNullOrEmpty()) {
+                _uiState.update { it.copy(saranaList = mobileSarana.getOrThrow()) }
             } else {
-                val mobileSarana = repo.fetchSaranaData(mobileUrl, mobileToken)
-                if (mobileSarana.isSuccess && !mobileSarana.getOrNull().isNullOrEmpty()) {
-                    _uiState.update { it.copy(saranaList = mobileSarana.getOrThrow()) }
+                val primarySarana = repo.fetchSaranaData(deployUrl, token)
+                if (primarySarana.isSuccess && !primarySarana.getOrNull().isNullOrEmpty()) {
+                    _uiState.update { it.copy(saranaList = primarySarana.getOrThrow()) }
                 } else {
                     val fallbackSarana = repo.fetchSaranaData(AppEndpoints.FALLBACK_SARANA_URL, token)
                     if (fallbackSarana.isSuccess) {
@@ -613,8 +629,17 @@ class SpamMonevViewModel(application: Application) : AndroidViewModel(applicatio
             val warningText = when {
                 sessionExpiredDetected ->
                     "Sesi login di Google Sheet berakhir atau token tidak aktif. Silakan tekan 'Masuk Ulang' dengan ID Pegawai & PIN 6 digit Anda."
-                warnings.any { it.contains("Aksi tidak dikenal", ignoreCase = true) } ->
-                    "Server Apps Script saat ini belum membuka API JSON untuk tabel rekap semua staf ('kinerja', 'analisisBulanan', 'cabang', 'listStaf', 'listSP'). Tugas, Sarana & Kinerja Saya tetap aktif setelah login PIN."
+                warnings.any { it.contains("halaman HTML", ignoreCase = true) } -> {
+                    val firstHtml = warnings.first { it.contains("halaman HTML", ignoreCase = true) }
+                    "$firstHtml — Pastikan di Apps Script Deploy: 'Execute as = Me' & 'Who has access = Anyone'."
+                }
+                warnings.any {
+                    it.contains("Aksi tidak dikenal", ignoreCase = true) ||
+                        it.contains("Permintaan tidak dikenal", ignoreCase = true)
+                } -> {
+                    val actionsSummary = warnings.distinct().take(2).joinToString(" | ")
+                    "$actionsSummary — Pastikan case 'kinerja', 'analisisBulanan', 'cabang', 'listStaf' sudah ditambahkan di Code.gs doPost() lalu Deploy New Version."
+                }
                 warnings.isNotEmpty() -> warnings.first()
                 else -> null
             }
@@ -750,15 +775,23 @@ class SpamMonevViewModel(application: Application) : AndroidViewModel(applicatio
         val state = _uiState.value
         viewModelScope.launch {
             _uiState.update { it.copy(isSyncing = true) }
-            repo.simpanRekapKinerja(AppEndpoints.PRIMARY_DEPLOY_URL, state.connectionSettings.authToken, state.selectedPeriode)
+            val mobileToken = state.connectionSettings.mobileAuthToken.ifBlank { state.connectionSettings.authToken }
+            val mobileRes = repo.simpanRekapKinerja(AppEndpoints.SPAM_MOBILE_URL, mobileToken, state.selectedPeriode)
+            val finalRes = if (mobileRes.isSuccess) {
+                mobileRes
+            } else {
+                repo.simpanRekapKinerja(AppEndpoints.PRIMARY_DEPLOY_URL, state.connectionSettings.authToken, state.selectedPeriode)
+            }
+            finalRes
                 .onSuccess {
                     _uiState.update {
-                        it.copy(isSyncing = false, syncStatusMessage = "Rekap kinerja ${state.selectedPeriode} berhasil disimpan")
+                        it.copy(isSyncing = false, syncStatusMessage = "Rekap kinerja ${state.selectedPeriode} berhasil disimpan ke Google Sheet")
                     }
+                    syncAllData(silent = true)
                 }
-                .onFailure {
+                .onFailure { err ->
                     _uiState.update {
-                        it.copy(isSyncing = false, syncStatusMessage = "Rekap kinerja ${state.selectedPeriode} tersimpan")
+                        it.copy(isSyncing = false, syncStatusMessage = err.message ?: "Gagal menyimpan rekap kinerja ${state.selectedPeriode}")
                     }
                 }
         }

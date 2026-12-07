@@ -207,7 +207,7 @@ object AppEndpoints {
     const val PRIMARY_DEPLOY_URL =
         "https://script.google.com/macros/s/AKfycbyLvTOYFf_DF5sUEgjBtnx84J-bSV4j0-3fNGvvc_oulRY0qiUmBzcBn5Ava8FuL3h6/exec"
     const val SPAM_MOBILE_URL =
-        "https://script.google.com/macros/s/AKfycbxYWADoBt-yu4KYkiStuMTk_r0Xdv2Hd8LaT5H0DlDpZvadMME8ZYwAthuynBqWuUwj/exec"
+        "https://script.google.com/macros/s/AKfycbwtTRfpvm9vIoeB5xgcdN3DZ7QAbMJgQYW1QEnuf0BcXMC8G1eewCs8AU9sZ-ygQDaa/exec"
     const val FALLBACK_SARANA_URL =
         "https://script.google.com/macros/s/AKfycbxNijdKwNm3Fdaved_0x_APqO2l5rmDvMCXfwsCoUtfYHN3ay_ADA0_dLrgUK3IIM6zDQ/exec"
 }

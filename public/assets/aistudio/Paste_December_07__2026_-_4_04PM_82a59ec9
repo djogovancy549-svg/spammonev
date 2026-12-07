@@ -1,0 +1,783 @@
+/**
+ * MODUL KHUSUS PIMPINAN - SPAM MOBILE (Pimpinan.gs)
+ * Mendukung: Kinerja semua staf, Simpan Rekap Kinerja, Analisis Bulanan,
+ * Rekap Cabang & Harian, Daftar Staf/Lokasi, Absensi, & Surat Peringatan (SP).
+ */
+
+const PIM_SP_SHEET = 'SuratPeringatan';
+const PIM_SP_HEADERS = [
+  'ID SP', 'Waktu Terbit', 'ID Pegawai', 'Nama Staf', 'Unit Kerja',
+  'Jenis SP', 'Alasan', 'Periode', 'Tunda Gaji', 'Diterbitkan Oleh'
+];
+const PIM_KIN_HEADERS = [
+  'Periode', 'ID Pegawai', 'Nama', 'Unit Kerja', 'Hari Kerja', 'Hadir',
+  'Kehadiran (%)', 'Tepat Waktu (%)', 'Di Lokasi (%)', 'Absen Pulang (%)', 'Tugas Selesai (%)',
+  'Nilai', 'Kategori', 'Tunda Gaji', 'Keterangan', 'Catatan', 'Disimpan', 'Oleh'
+];
+const PIM_KIN_DEFAULT = {
+  jamMasuk: '08:00',
+  toleransi: 15,
+  hariKerja: [1, 2, 3, 4, 5],
+  libur: [],
+  bobot: { hadir: 35, tepat: 20, lokasi: 15, pulang: 10, tugas: 20 },
+  ambang: { baik: 85, sedang: 70, buruk: 55 },
+  ket: {
+    Baik: 'Kinerja sesuai harapan. Gaji dibayarkan normal.',
+    Sedang: 'Perlu peningkatan. Gaji dibayarkan normal dan dipantau atasan.',
+    Buruk: 'Penundaan penerimaan gaji sampai evaluasi dan pembinaan selesai.',
+    Kritis: 'Penundaan penerimaan gaji dan pemanggilan pembinaan (Surat Peringatan).'
+  }
+};
+
+/* ===================== ENDPOINT PIMPINAN ===================== */
+
+function pimpinanListStaf_(token) {
+  requireLeader_(requireSession_(token));
+  const rows = readTable_(STAFF_SHEET).rows;
+  const items = rows
+    .filter((r) => String(r['ID Pegawai'] || '').trim() !== '')
+    .map((r) => ({
+      id: String(r['ID Pegawai'] || '').trim(),
+      nama: String(r['Nama'] || '').trim(),
+      unit: String(r['Unit Kerja'] || '-').trim(),
+      aktif: isActive_(r['Aktif']) ? 'Aktif' : 'Nonaktif',
+      peran: normalizeRole_(r['Peran']),
+      lokasi: String(r['Lokasi Kerja'] || '').trim() || 'Pusat'
+    }));
+  return { items: items };
+}
+
+function pimpinanListLokasi_(token) {
+  requireLeader_(requireSession_(token));
+  const items = getRegisteredLocations_().map((l) => ({
+    nama: l.nama,
+    lat: l.latitude,
+    lng: l.longitude,
+    radius: l.radiusMeters,
+    radiusLapangan: l.branchFieldRadiusMeters
+  }));
+  return { items: items };
+}
+
+function pimpinanListSemuaAbsensi_(request) {
+  requireLeader_(requireSession_(request.token));
+  const table = readTable_(ATTENDANCE_SHEET);
+  if (!table.sheet || !table.rows.length) return [];
+  return table.rows.slice().reverse().slice(0, 500).map((r) => {
+    let links = [];
+    const rawLinks = r['Tautan Foto Drive (JSON)'];
+    if (rawLinks) {
+      try {
+        const parsed = JSON.parse(String(rawLinks));
+        if (Array.isArray(parsed)) links = parsed;
+      } catch (e) {}
+    }
+    return {
+      id: String(r['ID Absensi'] || r._row),
+      waktu: formatCellDate_(r['Waktu']),
+      idPegawai: String(r['ID Pegawai'] || ''),
+      nama: String(r['Nama'] || ''),
+      unit: String(r['Unit Kerja'] || ''),
+      jenis: String(r['Jenis'] || r['Jenis Absensi'] || ''),
+      sesi: String(r['Sesi'] || ''),
+      lokasi: String(r['Lokasi Terdekat'] || ''),
+      statusLokasi: String(r['Status Lokasi'] || ''),
+      jarak: String(r['Jarak (m)'] || ''),
+      fotoLinks: links
+    };
+  });
+}
+
+function pimpinanListSP_(token) {
+  requireLeader_(requireSession_(token));
+  const ss = SpreadsheetApp.getActive();
+  ensureSheet_(ss, PIM_SP_SHEET, PIM_SP_HEADERS);
+  const rows = readTable_(PIM_SP_SHEET).rows;
+  const items = rows.slice().reverse().map((r) => ({
+    'ID SP': String(r['ID SP'] || ''),
+    'Waktu Terbit': formatCellDate_(r['Waktu Terbit']),
+    'ID Pegawai': String(r['ID Pegawai'] || ''),
+    'Nama Staf': String(r['Nama Staf'] || ''),
+    'Unit Kerja': String(r['Unit Kerja'] || '-'),
+    'Jenis SP': String(r['Jenis SP'] || 'SP1'),
+    'Alasan': String(r['Alasan'] || '-'),
+    'Periode': String(r['Periode'] || ''),
+    'Tunda Gaji': String(r['Tunda Gaji'] || 'Tidak'),
+    'Diterbitkan Oleh': String(r['Diterbitkan Oleh'] || 'Pimpinan')
+  }));
+  return { items: items };
+}
+
+function pimpinanKirimSP_(request) {
+  const leader = requireLeader_(requireSession_(request.token));
+  const sp = request.sp || {};
+  const idPegawai = String(request.idPegawai || request.staffId || sp.idPegawai || '').trim();
+  const namaPegawai = String(request.namaPegawai || sp.namaPegawai || '').trim();
+  const unit = String(request.unit || sp.unit || '-').trim();
+  const jenisSP = String(request.jenisSP || sp.jenisSP || 'SP1').trim();
+  const alasan = String(request.alasan || sp.alasan || '').trim();
+  const periode = String(request.periode || sp.periode || Utilities.formatDate(new Date(), tz_(), 'yyyy-MM')).trim();
+  const tundaRaw = request.tundaGaji !== undefined ? request.tundaGaji : sp.tundaGaji;
+  const tundaGaji = (tundaRaw === true || String(tundaRaw).toLowerCase() === 'ya' || String(tundaRaw).toLowerCase() === 'true')
+    ? 'Ya' : 'Tidak';
+
+  if (!idPegawai) throw new Error('ID Pegawai penerima SP wajib diisi.');
+  if (!alasan) throw new Error('Alasan / keterangan SP wajib diisi.');
+
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(30000)) throw new Error('Server sibuk. Coba kirim SP kembali.');
+  try {
+    const ss = SpreadsheetApp.getActive();
+    ensureSheet_(ss, PIM_SP_SHEET, PIM_SP_HEADERS);
+    const sheet = ss.getSheetByName(PIM_SP_SHEET);
+    const idSp = String(request.id || sp.id || ('SP-' + Utilities.formatDate(new Date(), tz_(), 'yyMMddHHmmss'))).trim();
+    const waktu = Utilities.formatDate(new Date(), tz_(), 'yyyy-MM-dd HH:mm:ss');
+
+    appendByHeader_(sheet, {
+      'ID SP': idSp,
+      'Waktu Terbit': waktu,
+      'ID Pegawai': idPegawai,
+      'Nama Staf': namaPegawai || idPegawai,
+      'Unit Kerja': unit,
+      'Jenis SP': jenisSP,
+      'Alasan': alasan,
+      'Periode': periode,
+      'Tunda Gaji': tundaGaji,
+      'Diterbitkan Oleh': leader.name || leader.staffId
+    });
+    return { saved: true, id: idSp, waktuTerbit: waktu };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function pimpinanKinerja_(token, periodeArg) {
+  requireLeader_(requireSession_(token));
+  return pimBuildKinerja_(periodeArg);
+}
+
+function pimpinanKinerjaSimpan_(token, periodeArg) {
+  const leader = requireLeader_(requireSession_(token));
+  const data = pimBuildKinerja_(periodeArg);
+
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(30000)) throw new Error('Server sibuk. Coba simpan rekap kembali.');
+  try {
+    const ss = SpreadsheetApp.getActive();
+    ensureSheet_(ss, PERFORMANCE_SHEET, PIM_KIN_HEADERS);
+    const sheet = ss.getSheetByName(PERFORMANCE_SHEET);
+    const savedAt = Utilities.formatDate(new Date(), tz_(), 'yyyy-MM-dd HH:mm:ss');
+    const oleh = leader.name || leader.staffId;
+
+    const existing = sheet.getDataRange().getValues();
+    const headers = existing[0].map((h) => String(h || '').trim());
+    const keptRows = [];
+    for (let i = 1; i < existing.length; i++) {
+      const pVal = pimNormPeriodeCell_(existing[i][headers.indexOf('Periode')]);
+      if (pVal !== data.periode) keptRows.push(existing[i]);
+    }
+
+    const newRows = data.hasil.map((r) => {
+      const rowMap = {
+        'Periode': data.periode,
+        'ID Pegawai': r.id,
+        'Nama': r.nama,
+        'Unit Kerja': r.unit,
+        'Hari Kerja': r.hk,
+        'Hadir': r.hadir,
+        'Kehadiran (%)': r.p.hadir,
+        'Tepat Waktu (%)': r.p.tepat,
+        'Di Lokasi (%)': r.p.lokasi,
+        'Absen Pulang (%)': r.p.pulang,
+        'Tugas Selesai (%)': r.p.tugas,
+        'Nilai': r.nilai,
+        'Kategori': r.kategori,
+        'Tunda Gaji': r.tundaGaji ? 'Ya' : 'Tidak',
+        'Keterangan': r.keterangan || '',
+        'Catatan': r.catatan || '',
+        'Disimpan': savedAt,
+        'Oleh': oleh
+      };
+      return headers.map((h) => (rowMap[h] !== undefined ? String(rowMap[h]) : ''));
+    });
+
+    const allRows = keptRows.concat(newRows);
+    if (sheet.getLastRow() > 1) {
+      sheet.getRange(2, 1, sheet.getLastRow() - 1, Math.max(sheet.getLastColumn(), headers.length)).clearContent();
+    }
+    if (allRows.length > 0) {
+      const target = sheet.getRange(2, 1, allRows.length, headers.length);
+      target.setNumberFormat('@');
+      target.setValues(allRows);
+    }
+    return { ok: true, periode: data.periode, jumlah: newRows.length, disimpan: savedAt };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function pimpinanAnalisisBulanan_(token, periodeArg, scopeArg) {
+  requireLeader_(requireSession_(token));
+  const scope = String(scopeArg || '').trim().toLowerCase();
+  const kin = pimBuildKinerja_(periodeArg);
+  const cfg = pimKinCfg_();
+  const pInfo = pimPeriodeInfo_(kin.periode, cfg);
+
+  const hasil = kin.hasil.filter((r) => !scope || r.unit.toLowerCase() === scope || r.cabang.toLowerCase() === scope);
+  const ring = pimSummarizeList_(hasil);
+
+  const prevPeriode = pimPrevMonth_(kin.periode);
+  let deltaNilai = null;
+  let deltaHadir = null;
+  try {
+    const prevKin = pimBuildKinerja_(prevPeriode);
+    const prevFiltered = prevKin.hasil.filter((r) => !scope || r.unit.toLowerCase() === scope || r.cabang.toLowerCase() === scope);
+    if (prevFiltered.length > 0) {
+      const prevRing = pimSummarizeList_(prevFiltered);
+      deltaNilai = Math.round((ring.avgNilai - prevRing.avgNilai) * 10) / 10;
+      deltaHadir = Math.round((ring.avgHadir - prevRing.avgHadir) * 10) / 10;
+    }
+  } catch (e) {}
+
+  const allowedIds = {};
+  hasil.forEach((r) => { allowedIds[r.id.toLowerCase()] = true; });
+
+  const absStat = { total: 0, kantor: 0, lapangan: 0, pulang: 0, diLokasi: 0, statusLapangan: 0, diLuar: 0, sesi1: 0, sesi2: 0, sesi3: 0 };
+  readTable_(ATTENDANCE_SHEET).rows.forEach((r) => {
+    const sid = String(r['ID Pegawai'] || '').trim().toLowerCase();
+    if (!allowedIds[sid]) return;
+    const dt = pimParseDate_(r['Waktu']);
+    if (!dt) return;
+    const ymd = Utilities.formatDate(dt, tz_(), 'yyyy-MM-dd');
+    if (ymd < pInfo.awal || ymd > pInfo.akhir) return;
+
+    absStat.total++;
+    const jenis = String(r['Jenis'] || r['Jenis Absensi'] || '').toLowerCase();
+    const sesi = String(r['Sesi'] || '').toLowerCase();
+    const stLok = String(r['Status Lokasi'] || '').toLowerCase();
+
+    if (jenis.indexOf('kantor') >= 0 || jenis === 'office') absStat.kantor++;
+    if (jenis.indexOf('lapangan') >= 0 || jenis === 'field') absStat.lapangan++;
+    if (jenis.indexOf('pulang') >= 0 || sesi.indexOf('sesi 3') >= 0 || sesi.indexOf('sore') >= 0) absStat.pulang++;
+
+    if (stLok.indexOf('luar') >= 0) absStat.diLuar++;
+    else if (stLok.indexOf('lapangan') >= 0) absStat.statusLapangan++;
+    else if (stLok.indexOf('lokasi') >= 0 || stLok.indexOf('tepat') >= 0 || stLok.indexOf('area') >= 0) absStat.diLokasi++;
+
+    if (sesi.indexOf('sesi 1') >= 0 || sesi.indexOf('pagi') >= 0) absStat.sesi1++;
+    else if (sesi.indexOf('sesi 2') >= 0 || sesi.indexOf('siang') >= 0) absStat.sesi2++;
+    else if (sesi.indexOf('sesi 3') >= 0 || sesi.indexOf('sore') >= 0) absStat.sesi3++;
+  });
+
+  const tugasStat = { total: 0, selesai: 0, proses: 0, belum: 0, terlambat: 0, persen: 0 };
+  const todayStr = Utilities.formatDate(new Date(), tz_(), 'yyyy-MM-dd');
+  readTable_(TASK_SHEET).rows.forEach((r) => {
+    const sid = String(r['ID Pegawai'] || '').trim().toLowerCase();
+    if (!allowedIds[sid]) return;
+    const createdStr = pimDateStr_(r['Dibuat Pada'] || r['Dibuat']);
+    const dueStr = pimDateStr_(r['Tenggat']);
+    const refMonth = (dueStr || createdStr).slice(0, 7);
+    if (refMonth && refMonth !== kin.periode) return;
+
+    tugasStat.total++;
+    const st = String(r['Status'] || '').trim().toLowerCase();
+    if (st === 'selesai' || st === 'terverifikasi' || st === 'dilaksanakan') {
+      tugasStat.selesai++;
+    } else if (st === 'proses' || st === 'diterima') {
+      tugasStat.proses++;
+      if (dueStr && dueStr < todayStr) tugasStat.terlambat++;
+    } else {
+      tugasStat.belum++;
+      if (dueStr && dueStr < todayStr) tugasStat.terlambat++;
+    }
+  });
+  tugasStat.persen = tugasStat.total > 0 ? Math.round((tugasStat.selesai / tugasStat.total) * 100) : 0;
+
+  const perUnit = pimGroupStats_(hasil, (r) => r.unit || '-');
+  const perCabang = pimGroupStats_(hasil, (r) => r.cabang || 'Pusat');
+
+  const trenBulanan = [];
+  const savedRowsAll = readTable_(PERFORMANCE_SHEET).rows;
+  let mCur = kin.periode;
+  for (let i = 0; i < 6; i++) {
+    const rowsM = savedRowsAll.filter((r) => pimNormPeriodeCell_(r['Periode']) === mCur);
+    if (mCur === kin.periode) {
+      trenBulanan.unshift({
+        periode: mCur,
+        avgNilai: ring.avgNilai,
+        avgHadir: ring.avgHadir,
+        tundaGaji: ring.tundaGaji,
+        totalStaf: hasil.length,
+        final: hasil.some((x) => Boolean(x.disimpan)),
+        adaData: hasil.length > 0
+      });
+    } else if (rowsM.length > 0) {
+      let sN = 0, sH = 0, tg = 0;
+      rowsM.forEach((r) => {
+        sN += Number(r['Nilai'] || 0);
+        sH += Number(r['Kehadiran (%)'] || 0);
+        if (String(r['Tunda Gaji'] || '').trim().toUpperCase() === 'YA') tg++;
+      });
+      trenBulanan.unshift({
+        periode: mCur,
+        avgNilai: Math.round((sN / rowsM.length) * 10) / 10,
+        avgHadir: Math.round((sH / rowsM.length) * 10) / 10,
+        tundaGaji: tg,
+        totalStaf: rowsM.length,
+        final: true,
+        adaData: true
+      });
+    } else {
+      trenBulanan.unshift({
+        periode: mCur,
+        avgNilai: null,
+        avgHadir: null,
+        tundaGaji: 0,
+        totalStaf: 0,
+        final: false,
+        adaData: false
+      });
+    }
+    mCur = pimPrevMonth_(mCur);
+  }
+
+  const insights = [];
+  if (hasil.length > 0) {
+    insights.push('Rata-rata nilai kinerja periode ' + kin.periode + ': ' + ring.avgNilai + ' (' + ring.baik + ' Baik, ' + ring.sedang + ' Sedang).');
+    if (ring.tundaGaji > 0) {
+      insights.push(ring.tundaGaji + ' staf masuk kategori Buruk/Kritis (rekomendasi Tunda Gaji & pembinaan).');
+    }
+    if (tugasStat.terlambat > 0) {
+      insights.push('Terdapat ' + tugasStat.terlambat + ' tugas melewati tenggat yang perlu ditindaklanjuti.');
+    }
+  }
+
+  return {
+    periode: kin.periode,
+    hariKerja: kin.hariKerja,
+    akhir: kin.akhir,
+    ringkasan: ring,
+    deltaNilai: deltaNilai,
+    deltaHadir: deltaHadir,
+    absStat: absStat,
+    tugasStat: tugasStat,
+    perUnit: perUnit,
+    perCabang: perCabang,
+    trenBulanan: trenBulanan,
+    insights: insights
+  };
+}
+
+function pimpinanCabang_(token, periodeArg) {
+  requireLeader_(requireSession_(token));
+  const kin = pimBuildKinerja_(periodeArg);
+  const todayStr = Utilities.formatDate(new Date(), tz_(), 'yyyy-MM-dd');
+  const locs = getRegisteredLocations_();
+  const radiusByBranch = {};
+  locs.forEach((l) => { radiusByBranch[l.nama.toLowerCase()] = l.radiusMeters; });
+
+  const todayMap = {};
+  readTable_(ATTENDANCE_SHEET).rows.forEach((r) => {
+    const dt = pimParseDate_(r['Waktu']);
+    if (!dt) return;
+    if (Utilities.formatDate(dt, tz_(), 'yyyy-MM-dd') !== todayStr) return;
+    const sid = String(r['ID Pegawai'] || '').trim().toLowerCase();
+    if (!sid) return;
+    if (!todayMap[sid]) todayMap[sid] = [];
+    todayMap[sid].push({
+      dt: dt,
+      hm: Utilities.formatDate(dt, tz_(), 'HH:mm'),
+      jenis: String(r['Jenis'] || r['Jenis Absensi'] || '').trim(),
+      sesi: String(r['Sesi'] || '').trim(),
+      stLok: String(r['Status Lokasi'] || '').trim()
+    });
+  });
+
+  const stafHarian = [];
+  const cabGroup = {};
+
+  kin.hasil.forEach((rec) => {
+    const cab = rec.cabang || 'Pusat';
+    if (!cabGroup[cab]) {
+      cabGroup[cab] = { nama: cab, total: 0, hadir: 0, belum: 0, diLuar: 0, sumNilai: 0, tunda: 0, radius: radiusByBranch[cab.toLowerCase()] || null };
+    }
+    const g = cabGroup[cab];
+    g.total++;
+    g.sumNilai += Number(rec.nilai || 0);
+    if (rec.tundaGaji) g.tunda++;
+
+    const logs = (todayMap[rec.id.toLowerCase()] || []).sort((a, b) => a.dt.getTime() - b.dt.getTime());
+    let masuk = '-';
+    let pulang = '-';
+    let status = 'Belum Absen';
+
+    if (logs.length > 0) {
+      g.hadir++;
+      const masukLog = logs.find((l) => !pimIsPulang_(l.jenis, l.sesi)) || logs[0];
+      const pulangLog = logs.slice().reverse().find((l) => pimIsPulang_(l.jenis, l.sesi));
+      masuk = masukLog.hm;
+      pulang = pulangLog ? pulangLog.hm : '-';
+      if (logs.some((l) => l.stLok.toLowerCase().indexOf('luar') >= 0)) {
+        status = 'Di Luar Area';
+        g.diLuar++;
+      } else if (logs.some((l) => l.stLok.toLowerCase().indexOf('lapangan') >= 0)) {
+        status = 'Lapangan';
+      } else {
+        status = 'Di Lokasi';
+      }
+    } else {
+      g.belum++;
+    }
+
+    stafHarian.push({
+      id: rec.id,
+      nama: rec.nama,
+      unit: rec.unit,
+      cabang: cab,
+      masuk: masuk,
+      pulang: pulang,
+      status: status,
+      hadir: rec.hadir,
+      hk: rec.hk,
+      pHadir: rec.p.hadir,
+      nilai: rec.nilai,
+      kategori: rec.kategori,
+      tundaGaji: rec.tundaGaji
+    });
+  });
+
+  const cabang = Object.keys(cabGroup).map((k) => {
+    const g = cabGroup[k];
+    return {
+      nama: g.nama,
+      total: g.total,
+      hadir: g.hadir,
+      belum: g.belum,
+      diLuar: g.diLuar,
+      rata: g.total > 0 ? Math.round((g.sumNilai / g.total) * 10) / 10 : null,
+      tunda: g.tunda,
+      radius: g.radius
+    };
+  }).sort((a, b) => b.total - a.total);
+
+  return {
+    tanggal: todayStr,
+    periode: kin.periode,
+    hariKerja: kin.hariKerja,
+    akhir: kin.akhir,
+    cabang: cabang,
+    staf: stafHarian
+  };
+}
+
+/* ===================== HELPER INTERNAL PIMPINAN ===================== */
+
+function pimKinCfg_() {
+  let c = {};
+  try {
+    c = JSON.parse(PropertiesService.getScriptProperties().getProperty('KINERJA_CFG') || '{}') || {};
+  } catch (e) { c = {}; }
+  const d = PIM_KIN_DEFAULT;
+  return {
+    jamMasuk: typeof c.jamMasuk === 'string' ? c.jamMasuk : d.jamMasuk,
+    toleransi: typeof c.toleransi === 'number' ? c.toleransi : d.toleransi,
+    hariKerja: Array.isArray(c.hariKerja) && c.hariKerja.length ? c.hariKerja.map(Number) : d.hariKerja.slice(),
+    libur: Array.isArray(c.libur) ? c.libur.map(String) : [],
+    bobot: Object.assign({}, d.bobot, c.bobot || {}),
+    ambang: Object.assign({}, d.ambang, c.ambang || {}),
+    ket: Object.assign({}, d.ket, c.ket || {})
+  };
+}
+
+function pimPeriodeInfo_(periodeArg, cfg) {
+  const curMonth = Utilities.formatDate(new Date(), tz_(), 'yyyy-MM');
+  const p = /^\d{4}-(0[1-9]|1[0-2])$/.test(String(periodeArg || '').trim())
+    ? String(periodeArg).trim()
+    : curMonth;
+  const parts = p.split('-').map(Number);
+  const year = parts[0], month = parts[1];
+  const lastDay = new Date(year, month, 0).getDate();
+  const pad2 = (n) => (n < 10 ? '0' + n : String(n));
+  const awal = p + '-01';
+  const todayStr = Utilities.formatDate(new Date(), tz_(), 'yyyy-MM-dd');
+  const berjalan = (p === curMonth);
+  const akhir = berjalan ? todayStr : (p + '-' + pad2(lastDay));
+
+  const libSet = {};
+  (cfg.libur || []).forEach((d) => { libSet[d] = true; });
+  const hkSet = {};
+  (cfg.hariKerja || [1, 2, 3, 4, 5]).forEach((d) => { hkSet[Number(d)] = true; });
+
+  const dates = [];
+  for (let day = 1; day <= lastDay; day++) {
+    const dStr = p + '-' + pad2(day);
+    if (dStr > akhir) break;
+    const dow = new Date(year, month - 1, day).getDay();
+    if (hkSet[dow] && !libSet[dStr]) dates.push(dStr);
+  }
+  return { periode: p, awal: awal, akhir: akhir, berjalan: berjalan, dates: dates };
+}
+
+function pimBuildKinerja_(periodeArg) {
+  const cfg = pimKinCfg_();
+  const pInfo = pimPeriodeInfo_(periodeArg, cfg);
+  const periode = pInfo.periode;
+
+  const stafRows = readTable_(STAFF_SHEET).rows.filter((r) => {
+    const id = String(r['ID Pegawai'] || '').trim();
+    const role = normalizeRole_(r['Peran']);
+    return id && isActive_(r['Aktif']) && role !== 'ADMIN';
+  });
+
+  const cabangById = {};
+  stafRows.forEach((r) => {
+    const id = String(r['ID Pegawai']).trim().toLowerCase();
+    cabangById[id] = String(r['Lokasi Kerja'] || '').trim() || 'Pusat';
+  });
+
+  // 1. Cek apakah periode sudah ada di tab "Kinerja"
+  const savedRows = readTable_(PERFORMANCE_SHEET).rows
+    .filter((r) => pimNormPeriodeCell_(r['Periode']) === periode);
+
+  if (savedRows.length > 0) {
+    const hasilSaved = savedRows.map((r) => {
+      const id = String(r['ID Pegawai'] || '').trim();
+      const tundaStr = String(r['Tunda Gaji'] || '').trim().toUpperCase();
+      return {
+        id: id,
+        nama: String(r['Nama'] || '').trim(),
+        unit: String(r['Unit Kerja'] || '-').trim(),
+        cabang: cabangById[id.toLowerCase()] || 'Pusat',
+        hk: Number(r['Hari Kerja'] || pInfo.dates.length),
+        hadir: Number(r['Hadir'] || 0),
+        p: {
+          hadir: Math.round(Number(r['Kehadiran (%)'] || 0)),
+          tepat: Math.round(Number(r['Tepat Waktu (%)'] || 0)),
+          lokasi: Math.round(Number(r['Di Lokasi (%)'] || 0)),
+          pulang: Math.round(Number(r['Absen Pulang (%)'] || 0)),
+          tugas: Math.round(Number(r['Tugas Selesai (%)'] || 0))
+        },
+        nilai: Number(r['Nilai'] || 0),
+        kategori: String(r['Kategori'] || 'Sedang').trim(),
+        tundaGaji: (tundaStr === 'YA' || tundaStr === 'TRUE'),
+        keterangan: String(r['Keterangan'] || '').trim(),
+        catatan: String(r['Catatan'] || '').trim(),
+        disimpan: formatCellDate_(r['Disimpan'])
+      };
+    });
+    return {
+      periode: periode,
+      hariKerja: hasilSaved[0].hk || pInfo.dates.length,
+      akhir: pInfo.akhir,
+      berjalan: pInfo.berjalan,
+      hasil: hasilSaved
+    };
+  }
+
+  // 2. Hitung langsung dari tab Absensi & Tugas
+  const absByStaffDate = {};
+  readTable_(ATTENDANCE_SHEET).rows.forEach((r) => {
+    const sid = String(r['ID Pegawai'] || '').trim().toLowerCase();
+    if (!sid) return;
+    const dt = pimParseDate_(r['Waktu']);
+    if (!dt) return;
+    const ymd = Utilities.formatDate(dt, tz_(), 'yyyy-MM-dd');
+    if (ymd < pInfo.awal || ymd > pInfo.akhir) return;
+    if (!absByStaffDate[sid]) absByStaffDate[sid] = {};
+    if (!absByStaffDate[sid][ymd]) absByStaffDate[sid][ymd] = [];
+    absByStaffDate[sid][ymd].push({
+      dt: dt,
+      hm: Utilities.formatDate(dt, tz_(), 'HH:mm'),
+      jenis: String(r['Jenis'] || r['Jenis Absensi'] || '').trim(),
+      sesi: String(r['Sesi'] || '').trim(),
+      statusLok: String(r['Status Lokasi'] || '').trim()
+    });
+  });
+
+  const tugasByStaff = {};
+  readTable_(TASK_SHEET).rows.forEach((r) => {
+    const sid = String(r['ID Pegawai'] || '').trim().toLowerCase();
+    if (!sid) return;
+    const refStr = pimDateStr_(r['Tenggat']) || pimDateStr_(r['Dibuat Pada'] || r['Dibuat']);
+    if (refStr && refStr.slice(0, 7) !== periode) return;
+    if (!tugasByStaff[sid]) tugasByStaff[sid] = { total: 0, selesai: 0 };
+    tugasByStaff[sid].total++;
+    const st = String(r['Status'] || '').trim().toLowerCase();
+    if (st === 'selesai' || st === 'terverifikasi' || st === 'dilaksanakan') {
+      tugasByStaff[sid].selesai++;
+    }
+  });
+
+  const limitMin = pimHmToMin_(cfg.jamMasuk) + Number(cfg.toleransi || 15);
+  const sumBobot = (cfg.bobot.hadir + cfg.bobot.tepat + cfg.bobot.lokasi + cfg.bobot.pulang + cfg.bobot.tugas) || 100;
+  const hkCount = Math.max(pInfo.dates.length, 1);
+
+  const hasil = stafRows.map((s) => {
+    const id = String(s['ID Pegawai']).trim();
+    const sid = id.toLowerCase();
+    const byDate = absByStaffDate[sid] || {};
+
+    let hariHadir = 0, hariTepat = 0, hariPulang = 0, totalMasuk = 0, diLokasiCount = 0;
+    pInfo.dates.forEach((ymd) => {
+      const logs = (byDate[ymd] || []).slice().sort((a, b) => a.dt.getTime() - b.dt.getTime());
+      if (!logs.length) return;
+      const masukLogs = logs.filter((l) => !pimIsPulang_(l.jenis, l.sesi));
+      const pulangLogs = logs.filter((l) => pimIsPulang_(l.jenis, l.sesi));
+      if (masukLogs.length > 0) {
+        hariHadir++;
+        totalMasuk++;
+        if (pimHmToMin_(masukLogs[0].hm) <= limitMin) hariTepat++;
+        if (masukLogs[0].statusLok.toLowerCase().indexOf('luar') < 0) diLokasiCount++;
+      }
+      if (pulangLogs.length > 0) hariPulang++;
+    });
+
+    const tg = tugasByStaff[sid] || { total: 0, selesai: 0 };
+    const pHadir = Math.round((hariHadir / hkCount) * 100);
+    const pTepat = hariHadir > 0 ? Math.round((hariTepat / hariHadir) * 100) : 0;
+    const pLokasi = totalMasuk > 0 ? Math.round((diLokasiCount / totalMasuk) * 100) : 0;
+    const pPulang = hariHadir > 0 ? Math.round((hariPulang / hariHadir) * 100) : 0;
+    const pTugas = tg.total > 0 ? Math.round((tg.selesai / tg.total) * 100) : 100;
+
+    const nilaiRaw = (
+      pHadir * cfg.bobot.hadir +
+      pTepat * cfg.bobot.tepat +
+      pLokasi * cfg.bobot.lokasi +
+      pPulang * cfg.bobot.pulang +
+      pTugas * cfg.bobot.tugas
+    ) / sumBobot;
+    const nilai = Math.round(nilaiRaw * 10) / 10;
+
+    let kategori = 'Kritis';
+    if (nilai >= cfg.ambang.baik) kategori = 'Baik';
+    else if (nilai >= cfg.ambang.sedang) kategori = 'Sedang';
+    else if (nilai >= cfg.ambang.buruk) kategori = 'Buruk';
+
+    const tundaGaji = (kategori === 'Buruk' || kategori === 'Kritis');
+    return {
+      id: id,
+      nama: String(s['Nama'] || '').trim(),
+      unit: String(s['Unit Kerja'] || '-').trim(),
+      cabang: String(s['Lokasi Kerja'] || '').trim() || 'Pusat',
+      hk: pInfo.dates.length,
+      hadir: hariHadir,
+      p: { hadir: pHadir, tepat: pTepat, lokasi: pLokasi, pulang: pPulang, tugas: pTugas },
+      nilai: nilai,
+      kategori: kategori,
+      tundaGaji: tundaGaji,
+      keterangan: cfg.ket[kategori] || '',
+      catatan: '',
+      disimpan: ''
+    };
+  });
+
+  return {
+    periode: periode,
+    hariKerja: pInfo.dates.length,
+    akhir: pInfo.akhir,
+    berjalan: pInfo.berjalan,
+    hasil: hasil
+  };
+}
+
+function pimSummarizeList_(list) {
+  const n = list.length;
+  if (!n) {
+    return { avgNilai: 0, avgHadir: 0, avgTepat: 0, avgLokasi: 0, avgPulang: 0, avgTugas: 0, baik: 0, sedang: 0, buruk: 0, kritis: 0, tundaGaji: 0 };
+  }
+  let sN = 0, sH = 0, sT = 0, sL = 0, sP = 0, sTg = 0;
+  let baik = 0, sedang = 0, buruk = 0, kritis = 0, tundaGaji = 0;
+  list.forEach((r) => {
+    sN += Number(r.nilai || 0);
+    sH += Number(r.p.hadir || 0);
+    sT += Number(r.p.tepat || 0);
+    sL += Number(r.p.lokasi || 0);
+    sP += Number(r.p.pulang || 0);
+    sTg += Number(r.p.tugas || 0);
+    if (r.kategori === 'Baik') baik++;
+    else if (r.kategori === 'Sedang') sedang++;
+    else if (r.kategori === 'Buruk') buruk++;
+    else kritis++;
+    if (r.tundaGaji) tundaGaji++;
+  });
+  return {
+    avgNilai: Math.round((sN / n) * 10) / 10,
+    avgHadir: Math.round((sH / n) * 10) / 10,
+    avgTepat: Math.round((sT / n) * 10) / 10,
+    avgLokasi: Math.round((sL / n) * 10) / 10,
+    avgPulang: Math.round((sP / n) * 10) / 10,
+    avgTugas: Math.round((sTg / n) * 10) / 10,
+    baik: baik,
+    sedang: sedang,
+    buruk: buruk,
+    kritis: kritis,
+    tundaGaji: tundaGaji
+  };
+}
+
+function pimGroupStats_(list, keyFn) {
+  const map = {};
+  list.forEach((r) => {
+    const k = keyFn(r) || '-';
+    if (!map[k]) map[k] = [];
+    map[k].push(r);
+  });
+  return Object.keys(map).map((k) => {
+    const sum = pimSummarizeList_(map[k]);
+    return {
+      nama: k,
+      jumlah: map[k].length,
+      avgNilai: sum.avgNilai,
+      avgHadir: sum.avgHadir,
+      avgTepat: sum.avgTepat,
+      avgLokasi: sum.avgLokasi,
+      avgTugas: sum.avgTugas,
+      baik: sum.baik,
+      sedang: sum.sedang,
+      buruk: sum.buruk,
+      kritis: sum.kritis,
+      tundaGaji: sum.tundaGaji
+    };
+  }).sort((a, b) => b.avgNilai - a.avgNilai);
+}
+
+function pimNormPeriodeCell_(v) {
+  if (v instanceof Date && Number.isFinite(v.getTime())) {
+    return Utilities.formatDate(v, tz_(), 'yyyy-MM');
+  }
+  const s = String(v || '').trim();
+  const m = s.match(/^(\d{4}-\d{2})/);
+  return m ? m[1] : s;
+}
+
+function pimParseDate_(v) {
+  if (v instanceof Date && Number.isFinite(v.getTime())) return v;
+  const s = String(v || '').trim();
+  if (!s) return null;
+  const norm = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(s) ? s.replace(' ', 'T') : s;
+  const d = new Date(norm);
+  return Number.isFinite(d.getTime()) ? d : null;
+}
+
+function pimDateStr_(v) {
+  const d = pimParseDate_(v);
+  return d ? Utilities.formatDate(d, tz_(), 'yyyy-MM-dd') : '';
+}
+
+function pimIsPulang_(jenis, sesi) {
+  const j = String(jenis || '').toLowerCase();
+  const s = String(sesi || '').toLowerCase();
+  return j.indexOf('pulang') >= 0 || s.indexOf('sesi 3') >= 0 || s.indexOf('sore') >= 0;
+}
+
+function pimHmToMin_(hhmm) {
+  const parts = String(hhmm || '08:00').split(':');
+  return Number(parts[0]) * 60 + Number(parts[1] || 0);
+}
+
+function pimPrevMonth_(yyyyMm) {
+  const parts = String(yyyyMm).split('-').map(Number);
+  let y = parts[0], m = parts[1] - 1;
+  if (m < 1) { m = 12; y--; }
+  return y + '-' + (m < 10 ? '0' + m : String(m));
+}
